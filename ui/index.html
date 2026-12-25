@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Resonance</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <div class="app-shell">
+    <div class="page">
+      <aside class="sidebar">
+        <div class="sidebar-top">
+          <div class="sidebar-header" data-drag-region>
+            <img class="brand-icon" src="resonance.png" alt="Resonance" />
+            <h1 class="title">Resonance</h1>
+          </div>
+          <ul class="menu-list">
+            <li class="menu-item">
+              <i data-lucide="home"></i>
+              <span>Home</span>
+            </li>
+            <li class="menu-item">
+              <i data-lucide="compass"></i>
+              <span>Discover</span>
+            </li>
+            <li class="menu-item">
+              <i data-lucide="sparkles"></i>
+              <span>New Releases</span>
+            </li>
+          </ul>
+          <div class="playlist-list">
+            <p class="playlist">Playlist</p>
+            <button class="icon-btn" id="btn-add-playlist" title="Tambah Playlist">
+              <i data-lucide="plus"></i>
+            </button>
+          </div>
+          <ul class="sidebar-playlists" id="sidebar-playlists"></ul>
+        </div>
+
+        <div class="user-wrapper">
+          <div class="account-menu" id="account-menu" hidden>
+            <div class="account-menu-desc" id="account-menu-desc">
+              Opsional — login agar lagu 18+ & anti-bot lebih lancar.
+            </div>
+            <button class="account-menu-btn primary" id="btn-account-login">
+              <i data-lucide="log-in"></i>
+              <span>Sign in to YouTube Music</span>
+            </button>
+            <button class="account-menu-btn danger" id="btn-account-logout" hidden>
+              <i data-lucide="log-out"></i>
+              <span>Sign Out</span>
+            </button>
+          </div>
+
+          <div class="user" id="sidebar-user-btn">
+            <div class="user-avatar">
+              <i data-lucide="user"></i>
+            </div>
+            <div class="user-info">
+              <span class="user-name">Guest</span>
+              <span class="user-role">Sign in</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="titlebar" data-drag-region>
+          <button class="gemini-btn" id="btn-open-ai" title="Gemini AI Playlist Generator">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="gemini-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#38bdf8" />
+                  <stop offset="55%" stop-color="#818cf8" />
+                  <stop offset="100%" stop-color="#c084fc" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M12 2C12.7 7.2 16.8 11.3 22 12C16.8 12.7 12.7 16.8 12 22C11.3 16.8 7.2 12.7 2 12C7.2 11.3 11.3 7.2 12 2Z"
+                fill="url(#gemini-grad)" />
+            </svg>
+          </button>
+          <div class="titlebar-controls">
+            <button class="win-btn" id="btn-min" title="Minimize">
+              <i data-lucide="minus"></i>
+            </button>
+            <button class="win-btn" id="btn-max" title="Maximize">
+              <i data-lucide="square"></i>
+            </button>
+            <button class="win-btn close" id="btn-close" title="Close">
+              <i data-lucide="x"></i>
+            </button>
+          </div>
+        </header>
+
+        <div class="content">
+          <h1 class="title-page">Home</h1>
+        </div>
+
+        <div class="player-dock">
+          <footer class="player-bar">
+            <div class="player-left">
+              <div class="player-cover" id="player-cover">
+                <i data-lucide="music"></i>
+              </div>
+              <div class="player-track-info">
+                <div class="player-title" id="player-title">Belum ada lagu</div>
+                <div class="player-artist" id="player-artist">Pilih lagu di Home atau Discover</div>
+              </div>
+            </div>
+
+            <div class="player-center">
+              <div class="player-buttons">
+                <button class="player-icon-btn" id="player-prev" title="Sebelumnya">
+                  <i data-lucide="skip-back"></i>
+                </button>
+                <button class="player-play-btn" id="player-play" title="Play / Pause">
+                  <i data-lucide="play"></i>
+                </button>
+                <button class="player-icon-btn" id="player-next" title="Berikutnya">
+                  <i data-lucide="skip-forward"></i>
+                </button>
+              </div>
+              <div class="player-progress">
+                <span class="player-time" id="player-current-time">0:00</span>
+                <input type="range" class="player-slider" id="player-seek" min="0" max="100" value="0" />
+                <span class="player-time" id="player-duration">0:00</span>
+              </div>
+            </div>
+
+            <div class="player-right">
+              <button class="player-icon-btn" id="player-mute" title="Mute">
+                <i data-lucide="volume-2"></i>
+              </button>
+              <input type="range" class="player-slider volume" id="player-volume" min="0" max="100" value="80" />
+            </div>
+          </footer>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <audio id="audio-player" preload="none"></audio>
+
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="pages/home.js"></script>
+  <script src="pages/discover.js"></script>
+  <script src="pages/new-releases.js"></script>
+  <script src="pages/ai-playlist.js"></script>
+  <script src="player.js"></script>
+  <script src="app.js"></script>
+</body>
+
+</html>

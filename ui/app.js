@@ -1,0 +1,326 @@
+// 1. Arah JS -> Rust: kirim pesan JSON lewat window.ipc.postMessage
+function sendToRust(payload) {
+  window.ipc.postMessage(JSON.stringify(payload));
+}
+window.sendToRust = sendToRust;
+
+// Cache state terbaru di sisi JS
+window.__appState = null;
+window.currentPage = "Home";
+
+// 2. Arah Rust -> JS: Rust akan memanggil fungsi global ini lewat evaluate_script
+window.onRustMessage = function (state) {
+  window.__appState = state;
+
+  const sidebarUserName = document.querySelector(".user-name");
+  const sidebarUserRole = document.querySelector(".user-role");
+  const avatarBox = document.querySelector(".user-avatar");
+  const loginBtn = document.getElementById("btn-account-login");
+  const logoutBtn = document.getElementById("btn-account-logout");
+  const descEl = document.getElementById("account-menu-desc");
+
+  if (sidebarUserName && state.name) {
+    sidebarUserName.textContent = state.name;
+  }
+  if (sidebarUserRole) {
+    sidebarUserRole.textContent = state.handle || (state.has_cookies ? "Signed in" : "Sign in");
+  }
+  if (avatarBox) {
+    if (state.avatar_url) {
+      avatarBox.innerHTML = `<img class="user-avatar-img" src="${state.avatar_url}" alt="" referrerpolicy="no-referrer" onerror="this.remove()" />`;
+    } else {
+      avatarBox.innerHTML = `<i data-lucide="user"></i>`;
+      if (window.lucide) window.lucide.createIcons();
+    }
+  }
+  if (loginBtn && logoutBtn && descEl) {
+    loginBtn.hidden = Boolean(state.has_cookies);
+    logoutBtn.hidden = !state.has_cookies;
+    descEl.textContent = state.has_cookies
+      ? `Login sebagai ${state.name}.`
+      : "Opsional — login untuk sinkronisasi profil, rekomendasi, & playlist.";
+  }
+
+  renderSidebarPlaylists(state);
+
+  if (window.currentPage === "Home" && window.updateHomeTracks) {
+    window.updateHomeTracks(state);
+  } else if (window.currentPage === "Discover" && window.updateDiscoverResults) {
+    window.updateDiscoverResults(state);
+  } else if (window.currentPage === "New Releases" && window.updateNewReleases) {
+    window.updateNewReleases(state);
+  } else if (window.currentPage === "Playlist") {
+    renderPlaylistPage(contentEl, state);
+  } else if (window.currentPage === "AI Playlist" && window.updateAiPlaylistPage) {
+    window.updateAiPlaylistPage(state);
+  }
+};
+
+function escapeHtmlApp(text) {
+  return String(text ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderSidebarPlaylists(state) {
+  const listEl = document.getElementById("sidebar-playlists");
+  if (!listEl) return;
+  const aiPlaylists = Array.isArray(state?.ai_playlists) ? state.ai_playlists : [];
+  const ytPlaylists = Array.isArray(state?.playlists) ? state.playlists : [];
+
+  const aiHtml = aiPlaylists
+    .map(
+      (pl) => `
+        <li class="sidebar-playlist-item ai ${state.active_ai_playlist?.id === pl.id && window.currentPage === "AI Playlist" ? "active" : ""}"
+            data-ai-playlist-id="${escapeHtmlApp(pl.id)}">
+          <i data-lucide="wand-2"></i>
+          <span>${escapeHtmlApp(pl.title)}</span>
+        </li>
+      `
+    )
+    .join("");
+
+  const ytHtml = ytPlaylists
+    .map(
+      (pl) => `
+        <li class="sidebar-playlist-item ${state.active_playlist_id === pl.id && window.currentPage === "Playlist" ? "active" : ""}"
+            data-playlist-id="${escapeHtmlApp(pl.id)}"
+            data-playlist-title="${escapeHtmlApp(pl.title)}">
+          <i data-lucide="list-music"></i>
+          <span>${escapeHtmlApp(pl.title)}</span>
+        </li>
+      `
+    )
+    .join("");
+
+  listEl.innerHTML = aiHtml + ytHtml;
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function renderPlaylistPage(container, state) {
+  if (!container) return;
+  const title = state?.active_playlist_title || "Playlist";
+  const tracks = Array.isArray(state?.playlist_tracks) ? state.playlist_tracks : [];
+
+  let bodyHtml = "";
+  if (state?.is_loading_playlist) {
+    const rows = Array.from({ length: 6 })
+      .map(
+        () => `
+          <div class="skeleton-row">
+            <div class="skeleton skeleton-line" style="height:10px;width:16px;margin:0 auto;"></div>
+            <div class="track-main">
+              <div class="skeleton skeleton-thumb"></div>
+              <div style="flex:1;min-width:0;">
+                <div class="skeleton skeleton-line" style="width:55%;"></div>
+                <div class="skeleton skeleton-line short" style="width:35%;margin:0;"></div>
+              </div>
+            </div>
+            <div class="skeleton skeleton-line" style="width:70%;margin:0;"></div>
+            <div class="skeleton skeleton-line" style="width:36px;margin:0 0 0 auto;"></div>
+          </div>
+        `
+      )
+      .join("");
+    bodyHtml = `<div class="track-list">${rows}</div>`;
+  } else if (state?.playlist_error) {
+    bodyHtml = `<div class="home-banner error"><span>${escapeHtmlApp(state.playlist_error)}</span></div>`;
+  } else if (tracks.length === 0) {
+    bodyHtml = `<div class="home-empty">Playlist ini belum memiliki lagu.</div>`;
+  } else {
+    bodyHtml = `
+      <div class="track-list-header">
+        <span class="col-num">#</span>
+        <span>Title</span>
+        <span class="col-album">Album</span>
+        <span class="col-duration"><i data-lucide="clock"></i></span>
+      </div>
+      <div class="track-list">
+        ${tracks
+          .map(
+            (t, idx) => `
+              <div class="track-row" data-track-id="${escapeHtmlApp(t.id)}">
+                <div class="track-index">
+                  <span class="track-num">${idx + 1}</span>
+                  <i data-lucide="play" class="track-play-icon"></i>
+                </div>
+                <div class="track-main">
+                  <div class="track-thumb" style="background: #252a34;">
+                    <i data-lucide="music"></i>
+                    ${t.cover_url ? `<img class="cover-img" src="${escapeHtmlApp(t.cover_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />` : ""}
+                  </div>
+                  <div class="track-meta">
+                    <div class="track-title">${escapeHtmlApp(t.title)}</div>
+                    <div class="track-artist">${escapeHtmlApp(t.artist)}</div>
+                  </div>
+                </div>
+                <div class="track-album">${escapeHtmlApp(t.album)}</div>
+                <div class="track-duration">${escapeHtmlApp(t.duration_label)}</div>
+              </div>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  container.innerHTML = `
+    <div class="home-header">
+      <h1 class="title-page">${escapeHtmlApp(title)}</h1>
+      <span class="section-badge">${tracks.length} tracks</span>
+    </div>
+    ${bodyHtml}
+  `;
+
+  if (window.lucide) window.lucide.createIcons();
+  if (window.highlightActiveTrack) window.highlightActiveTrack();
+}
+
+document.addEventListener("click", (event) => {
+  const aiItem = event.target.closest(".sidebar-playlist-item[data-ai-playlist-id]");
+  if (aiItem) {
+    window.currentPage = "AI Playlist";
+    sendToRust({ action: "open_ai_playlist", id: aiItem.dataset.aiPlaylistId });
+    if (window.renderAiPlaylistPage) {
+      window.renderAiPlaylistPage(contentEl, window.__appState);
+    }
+    return;
+  }
+
+  const plItem = event.target.closest(".sidebar-playlist-item[data-playlist-id]");
+  if (!plItem) return;
+  const id = plItem.dataset.playlistId;
+  const title = plItem.dataset.playlistTitle || "Playlist";
+  window.currentPage = "Playlist";
+  sendToRust({ action: "load_playlist", id, title });
+});
+
+// Klik logo Gemini di titlebar (samping min/max/close) untuk membuka AI Playlist Generator
+const geminiBtn = document.getElementById("btn-open-ai");
+
+function syncGeminiButtonState() {
+  geminiBtn?.classList.toggle("active", window.currentPage === "AI Playlist");
+}
+
+geminiBtn?.addEventListener("click", () => {
+  window.currentPage = "AI Playlist";
+  syncGeminiButtonState();
+  if (window.renderAiPlaylistPage) {
+    window.renderAiPlaylistPage(contentEl, window.__appState);
+  }
+});
+
+// Tombol `+` di samping `Playlist` disiapkan khusus untuk membuat playlist manual
+document.getElementById("btn-add-playlist")?.addEventListener("click", () => {
+  window.currentPage = "Create Playlist";
+  syncGeminiButtonState();
+  if (contentEl) {
+    contentEl.innerHTML = `
+      <h1 class="title-page">Buat Playlist Baru</h1>
+      <div class="home-empty">
+        Fitur buat playlist manual akan kita sambungkan di sini. Untuk membuat playlist otomatis dengan AI, klik ikon bintang <b>Gemini</b> di pojok kanan atas.
+      </div>
+    `;
+  }
+});
+
+// Kontrol window (karena decorations: false)
+document.addEventListener("mousedown", (event) => {
+  if (
+    event.button === 0 &&
+    event.target.closest("[data-drag-region]") &&
+    !event.target.closest(".win-btn, .gemini-btn")
+  ) {
+    sendToRust({ action: "drag_window" });
+  }
+});
+
+document.addEventListener("dblclick", (event) => {
+  if (
+    event.target.closest("[data-drag-region]") &&
+    !event.target.closest(".win-btn, .gemini-btn")
+  ) {
+    sendToRust({ action: "toggle_maximize" });
+  }
+});
+
+document.getElementById("btn-min")?.addEventListener("click", () => {
+  sendToRust({ action: "minimize" });
+});
+
+document.getElementById("btn-max")?.addEventListener("click", () => {
+  sendToRust({ action: "toggle_maximize" });
+});
+
+document.getElementById("btn-close")?.addEventListener("click", () => {
+  sendToRust({ action: "close" });
+});
+
+// Menu akun (Sign in / Sign out opsional) di pojok kiri bawah sidebar
+const userBtn = document.getElementById("sidebar-user-btn");
+const accountMenu = document.getElementById("account-menu");
+
+userBtn?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (accountMenu) {
+    accountMenu.hidden = !accountMenu.hidden;
+  }
+});
+
+document.addEventListener("click", (event) => {
+  if (accountMenu && !accountMenu.hidden && !event.target.closest(".user-wrapper")) {
+    accountMenu.hidden = true;
+  }
+});
+
+document.getElementById("btn-account-login")?.addEventListener("click", () => {
+  if (accountMenu) accountMenu.hidden = true;
+  sendToRust({ action: "open_login" });
+});
+
+document.getElementById("btn-account-logout")?.addEventListener("click", () => {
+  if (accountMenu) accountMenu.hidden = true;
+  sendToRust({ action: "sign_out" });
+});
+
+// Navigasi halaman sidebar
+const contentEl = document.querySelector(".content");
+
+function showPage(label) {
+  window.currentPage = label;
+  syncGeminiButtonState();
+  if (label === "Home" && window.renderHomePage) {
+    window.renderHomePage(contentEl, window.__appState);
+  } else if (label === "Discover" && window.renderDiscoverPage) {
+    window.renderDiscoverPage(contentEl, window.__appState);
+  } else if (label === "New Releases" && window.renderNewReleasesPage) {
+    window.renderNewReleasesPage(contentEl, window.__appState);
+    if (!window.__appState?.new_releases?.length && !window.__appState?.is_loading_releases) {
+      sendToRust({ action: "load_new_releases" });
+    }
+  } else if (contentEl) {
+    contentEl.innerHTML = `<h1 class="title-page">${label}</h1>`;
+  }
+}
+
+document.querySelectorAll(".menu-item").forEach((item) => {
+  item.addEventListener("click", () => {
+    const label = item.querySelector("span")?.textContent;
+    if (label) {
+      showPage(label);
+    }
+  });
+});
+
+// Tampilkan halaman Home saat pertama kali dibuka
+showPage("Home");
+
+// Render ikon Lucide jika script berhasil dimuat
+if (window.lucide) {
+  window.lucide.createIcons();
+}
+
+// Minta snapshot state awal (sudah termasuk cache lokal + preload paralel dari main.rs)
+sendToRust({ action: "get_state" });

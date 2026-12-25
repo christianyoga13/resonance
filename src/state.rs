@@ -1,0 +1,236 @@
+use serde::Serialize;
+
+use crate::ai::AiPlaylist;
+use crate::ytmusic::{AccountProfile, CachedSnapshot, PlaylistItem, TrackItem};
+
+/// State aplikasi yang disimpan di sisi Rust dan dikirim ke UI lewat IPC.
+#[derive(Debug, Clone, Serialize)]
+pub struct AppState {
+    pub name: String,
+    pub handle: String,
+    pub avatar_url: String,
+    pub has_cookies: bool,
+    pub cookies_dir: String,
+    pub playlists: Vec<PlaylistItem>,
+    pub ai_playlists: Vec<AiPlaylist>,
+    pub active_ai_playlist: Option<AiPlaylist>,
+    pub is_generating_ai: bool,
+    pub ai_error: Option<String>,
+    pub active_playlist_id: Option<String>,
+    pub active_playlist_title: String,
+    pub playlist_tracks: Vec<TrackItem>,
+    pub is_loading_playlist: bool,
+    pub playlist_error: Option<String>,
+    pub tracks: Vec<TrackItem>,
+    pub is_loading_tracks: bool,
+    pub tracks_error: Option<String>,
+    pub new_releases: Vec<TrackItem>,
+    pub is_loading_releases: bool,
+    pub releases_error: Option<String>,
+    pub search_query: String,
+    pub search_results: Vec<TrackItem>,
+    pub is_searching: bool,
+    pub search_error: Option<String>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            name: String::from("Guest"),
+            handle: String::from("Sign in"),
+            avatar_url: String::new(),
+            has_cookies: false,
+            cookies_dir: String::new(),
+            playlists: Vec::new(),
+            ai_playlists: Vec::new(),
+            active_ai_playlist: None,
+            is_generating_ai: false,
+            ai_error: None,
+            active_playlist_id: None,
+            active_playlist_title: String::new(),
+            playlist_tracks: Vec::new(),
+            is_loading_playlist: false,
+            playlist_error: None,
+            tracks: Vec::new(),
+            is_loading_tracks: false,
+            tracks_error: None,
+            new_releases: Vec::new(),
+            is_loading_releases: false,
+            releases_error: None,
+            search_query: String::new(),
+            search_results: Vec::new(),
+            is_searching: false,
+            search_error: None,
+        }
+    }
+}
+
+impl AppState {
+    pub fn sync_cookies_status(&mut self, has_cookies: bool, cookies_dir: String) {
+        self.has_cookies = has_cookies;
+        self.cookies_dir = cookies_dir;
+        if !has_cookies {
+            self.name = String::from("Guest");
+            self.handle = String::from("Sign in");
+            self.avatar_url.clear();
+            self.playlists.clear();
+            self.active_playlist_id = None;
+            self.playlist_tracks.clear();
+        } else if self.name == "Guest" {
+            self.name = String::from("YouTube Account");
+            self.handle = String::from("Signed in");
+        }
+    }
+
+    pub fn set_account_data(&mut self, profile: AccountProfile, playlists: Vec<PlaylistItem>) {
+        self.name = profile.name;
+        self.handle = profile.handle;
+        self.avatar_url = profile.avatar_url;
+        self.playlists = playlists;
+    }
+
+    pub fn set_playlist_loading(&mut self, id: String, title: String) {
+        self.active_playlist_id = Some(id);
+        self.active_playlist_title = title;
+        self.playlist_tracks.clear();
+        self.is_loading_playlist = true;
+        self.playlist_error = None;
+    }
+
+    pub fn set_playlist_loaded(&mut self, tracks: Vec<TrackItem>) {
+        self.playlist_tracks = tracks;
+        self.is_loading_playlist = false;
+        self.playlist_error = None;
+    }
+
+    pub fn set_playlist_error(&mut self, err: String) {
+        self.is_loading_playlist = false;
+        self.playlist_error = Some(err);
+    }
+
+    pub fn set_tracks_loading(&mut self) {
+        self.is_loading_tracks = true;
+        self.tracks_error = None;
+    }
+
+    pub fn set_tracks_loaded(&mut self, tracks: Vec<TrackItem>) {
+        self.tracks = tracks;
+        self.is_loading_tracks = false;
+        self.tracks_error = None;
+    }
+
+    pub fn set_tracks_error(&mut self, err: String) {
+        self.is_loading_tracks = false;
+        self.tracks_error = Some(err);
+    }
+
+    pub fn set_releases_loading(&mut self) {
+        self.is_loading_releases = true;
+        self.releases_error = None;
+    }
+
+    pub fn set_releases_loaded(&mut self, releases: Vec<TrackItem>) {
+        self.new_releases = releases;
+        self.is_loading_releases = false;
+        self.releases_error = None;
+    }
+
+    pub fn set_releases_error(&mut self, err: String) {
+        self.is_loading_releases = false;
+        self.releases_error = Some(err);
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search_query.clear();
+        self.search_results.clear();
+        self.is_searching = false;
+        self.search_error = None;
+    }
+
+    pub fn set_search_loading(&mut self, query: String) {
+        self.search_query = query;
+        self.is_searching = true;
+        self.search_error = None;
+    }
+
+    pub fn set_search_loaded(&mut self, results: Vec<TrackItem>) {
+        self.search_results = results;
+        self.is_searching = false;
+        self.search_error = None;
+    }
+
+    pub fn set_search_error(&mut self, err: String) {
+        self.is_searching = false;
+        self.search_error = Some(err);
+    }
+
+    pub fn restore_cache(&mut self, cache: CachedSnapshot) {
+        if let Some(profile) = cache.profile
+            && self.has_cookies
+        {
+            self.name = profile.name;
+            self.handle = profile.handle;
+            self.avatar_url = profile.avatar_url;
+        }
+        if self.has_cookies {
+            self.playlists = cache.playlists;
+        }
+        self.tracks = cache.tracks;
+        self.new_releases = cache.new_releases;
+    }
+
+    pub fn to_cache_snapshot(&self) -> CachedSnapshot {
+        let profile = if self.has_cookies {
+            Some(AccountProfile {
+                name: self.name.clone(),
+                handle: self.handle.clone(),
+                avatar_url: self.avatar_url.clone(),
+            })
+        } else {
+            None
+        };
+        CachedSnapshot {
+            profile,
+            playlists: self.playlists.clone(),
+            tracks: self.tracks.clone(),
+            new_releases: self.new_releases.clone(),
+        }
+    }
+
+    pub fn set_ai_generating(&mut self) {
+        self.is_generating_ai = true;
+        self.ai_error = None;
+    }
+
+    pub fn add_ai_playlist(&mut self, playlist: AiPlaylist) {
+        self.is_generating_ai = false;
+        self.ai_error = None;
+        self.active_ai_playlist = Some(playlist.clone());
+        self.ai_playlists.insert(0, playlist);
+    }
+
+    pub fn set_ai_error(&mut self, err: String) {
+        self.is_generating_ai = false;
+        self.ai_error = Some(err);
+    }
+
+    pub fn open_ai_playlist(&mut self, id: &str) {
+        self.active_ai_playlist = self.ai_playlists.iter().find(|p| p.id == id).cloned();
+        self.ai_error = None;
+    }
+
+    pub fn delete_ai_playlist(&mut self, id: &str) {
+        self.ai_playlists.retain(|p| p.id != id);
+        if self
+            .active_ai_playlist
+            .as_ref()
+            .is_some_and(|p| p.id == id)
+        {
+            self.active_ai_playlist = self.ai_playlists.first().cloned();
+        }
+    }
+
+    pub fn snapshot(&self) -> Self {
+        self.clone()
+    }
+}

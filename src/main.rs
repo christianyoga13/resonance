@@ -1,0 +1,675 @@
+mod ai;
+mod ipc;
+mod state;
+mod ytmusic;
+
+use std::borrow::Cow;
+
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::{Icon, WindowBuilder},
+};
+use wry::{
+    http::{header::CONTENT_TYPE, Response},
+    PageLoadEvent, WebViewBuilder,
+};
+
+use crate::{
+    ai::AiPlaylist,
+    ipc::IpcOutcome,
+    state::AppState,
+    ytmusic::{AccountData, TrackItem},
+};
+
+/// Event custom yang dikirim dari IPC handler / thread background ke event loop utama.
+#[derive(Debug)]
+enum UserEvent {
+    IpcMessage(String),
+    AccountLoaded(Result<AccountData, String>),
+    PlaylistLoaded(Result<Vec<TrackItem>, String>),
+    AiPlaylistGenerated(Result<AiPlaylist, String>),
+    TracksLoaded(Result<Vec<TrackItem>, String>),
+    NewReleasesLoaded(Result<Vec<TrackItem>, String>),
+    SearchLoaded(Result<Vec<TrackItem>, String>),
+    CheckLoginCookies,
+    #[cfg(debug_assertions)]
+    ReloadUi,
+}
+
+/// Melayani file statis dari folder `ui/` lewat custom protocol `app://`.
+/// - Mode debug (`cargo run`): baca langsung dari disk agar bisa live-reload.
+/// - Mode release (`cargo build --release`): tanam ke `.exe` dengan `include_bytes!`.
+fn serve_ui_asset(path: &str) -> Response<Cow<'static, [u8]>> {
+    #[cfg(debug_assertions)]
+    let response = serve_ui_from_disk(path);
+
+    #[cfg(not(debug_assertions))]
+    let response = serve_ui_embedded(path);
+
+    response
+}
+
+#[cfg(debug_assertions)]
+fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
+    let (file_path, content_type) = match path {
+        "/" | "/index.html" => ("ui/index.html", "text/html; charset=utf-8"),
+        "/styles.css" => ("ui/styles.css", "text/css; charset=utf-8"),
+        "/app.js" => ("ui/app.js", "application/javascript; charset=utf-8"),
+        "/player.js" => ("ui/player.js", "application/javascript; charset=utf-8"),
+        "/pages/home.js" => ("ui/pages/home.js", "application/javascript; charset=utf-8"),
+        "/pages/discover.js" => ("ui/pages/discover.js", "application/javascript; charset=utf-8"),
+        "/pages/new-releases.js" => (
+            "ui/pages/new-releases.js",
+            "application/javascript; charset=utf-8",
+        ),
+        "/pages/ai-playlist.js" => (
+            "ui/pages/ai-playlist.js",
+            "application/javascript; charset=utf-8",
+        ),
+        "/resonance.png" => ("ui/resonance.png", "image/png"),
+        _ => {
+            return Response::builder()
+                .status(404)
+                .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                .body(Cow::Borrowed(b"Not Found" as &[u8]))
+                .expect("gagal membangun response 404");
+        }
+    };
+
+    match std::fs::read(file_path) {
+        Ok(bytes) => Response::builder()
+            .status(200)
+            .header(CONTENT_TYPE, content_type)
+            .header("Cache-Control", "no-store")
+            .body(Cow::Owned(bytes))
+            .expect("gagal membangun response aset UI"),
+        Err(err) => Response::builder()
+            .status(500)
+            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Cow::Owned(format!("Gagal membaca {file_path}: {err}").into_bytes()))
+            .expect("gagal membangun response error"),
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
+    let (status, content_type, body): (u16, &str, &'static [u8]) = match path {
+        "/" | "/index.html" => (200, "text/html; charset=utf-8", include_bytes!("../ui/index.html")),
+        "/styles.css" => (200, "text/css; charset=utf-8", include_bytes!("../ui/styles.css")),
+        "/app.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/app.js"),
+        ),
+        "/player.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/player.js"),
+        ),
+        "/pages/home.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/home.js"),
+        ),
+        "/pages/discover.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/discover.js"),
+        ),
+        "/pages/new-releases.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/new-releases.js"),
+        ),
+        "/pages/ai-playlist.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/ai-playlist.js"),
+        ),
+        "/resonance.png" => (200, "image/png", include_bytes!("../ui/resonance.png")),
+        _ => (404, "text/plain; charset=utf-8", b"Not Found"),
+    };
+
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, content_type)
+        .body(Cow::Borrowed(body))
+        .expect("gagal membangun response aset UI")
+}
+
+/// Memantau perubahan file di folder `ui/` (hanya di mode debug).
+#[cfg(debug_assertions)]
+fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
+    use std::time::{Duration, SystemTime};
+
+    const WATCHED_FILES: [&str; 8] = [
+        "ui/index.html",
+        "ui/styles.css",
+        "ui/app.js",
+        "ui/player.js",
+        "ui/pages/home.js",
+        "ui/pages/discover.js",
+        "ui/pages/new-releases.js",
+        "ui/pages/ai-playlist.js",
+    ];
+
+    fn snapshot_mtimes() -> Vec<Option<SystemTime>> {
+        WATCHED_FILES
+            .iter()
+            .map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+            .collect()
+    }
+
+    std::thread::spawn(move || {
+        let mut last = snapshot_mtimes();
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            let current = snapshot_mtimes();
+            if current != last {
+                last = current;
+                if proxy.send_event(UserEvent::ReloadUi).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+}
+
+/// Memuat icon aplikasi dari `ui/resonance.png` untuk window & taskbar.
+fn load_window_icon() -> Option<Icon> {
+    let image = image::load_from_memory(include_bytes!("../ui/resonance.png"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    Icon::from_rgba(image.into_raw(), width, height).ok()
+}
+
+/// Mengekstrak cookies sesi YouTube Music dari jendela login; mengembalikan `true` jika sudah login.
+fn extract_and_save_login_cookies(lwv: &wry::WebView) -> bool {
+    let Ok(cookies) = lwv.cookies_for_url("https://music.youtube.com") else {
+        return false;
+    };
+    let has_auth = cookies.iter().any(|c| {
+        matches!(
+            c.name(),
+            "SAPISID" | "__Secure-3PAPISID" | "__Secure-1PAPISID" | "SID"
+        )
+    });
+    if !has_auth {
+        return false;
+    }
+
+    let entries: Vec<(String, String, bool, i64, String, String)> = cookies
+        .into_iter()
+        .map(|c| {
+            let domain = c.domain().unwrap_or(".youtube.com").to_string();
+            let path = c.path().unwrap_or("/").to_string();
+            let secure = c.secure().unwrap_or(true);
+            let expires = c
+                .expires_datetime()
+                .map(|dt| dt.unix_timestamp())
+                .unwrap_or(0);
+            (
+                domain,
+                path,
+                secure,
+                expires,
+                c.name().to_string(),
+                c.value().to_string(),
+            )
+        })
+        .collect();
+
+    if let Err(err) = ytmusic::save_netscape_cookies(&entries) {
+        eprintln!("Gagal menyimpan cookies login: {err}");
+        return false;
+    }
+    true
+}
+
+fn main() -> wry::Result<()> {
+    // Muat variabel dari `.env` jika ada (mis. untuk persiapan GEMINI_API_KEY nanti)
+    let _ = dotenvy::dotenv();
+
+    // Bersihkan cache audio lama di background agar disk tidak penuh
+    std::thread::spawn(ytmusic::prune_audio_cache);
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let bg_proxy = proxy.clone();
+
+    #[cfg(debug_assertions)]
+    spawn_ui_watcher(proxy.clone());
+
+    let window = WindowBuilder::new()
+        .with_title("Resonance")
+        .with_window_icon(load_window_icon())
+        .with_inner_size(LogicalSize::new(960.0, 640.0))
+        .with_decorations(false)
+        .build(&event_loop)
+        .expect("gagal membuat window");
+
+    let webview = WebViewBuilder::new()
+        .with_asynchronous_custom_protocol("app".into(), |_webview_id, request, responder| {
+            let path = request.uri().path().to_string();
+
+            // Proxy stream audio YouTube Music (mendukung header Range untuk seek).
+            if let Some(video_id) = path.strip_prefix("/stream/") {
+                let id = video_id.to_string();
+                let range_header = request
+                    .headers()
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+
+                std::thread::spawn(move || {
+                    let response = match ytmusic::fetch_audio_stream(&id, range_header.as_deref()) {
+                        Ok(audio) => {
+                            let mut builder = Response::builder()
+                                .status(audio.status)
+                                .header(CONTENT_TYPE, audio.content_type)
+                                .header("Content-Length", audio.bytes.len().to_string());
+                            if let Some(accept_ranges) = audio.accept_ranges {
+                                builder = builder.header("Accept-Ranges", accept_ranges);
+                            } else {
+                                builder = builder.header("Accept-Ranges", "bytes");
+                            }
+                            if let Some(content_range) = audio.content_range {
+                                builder = builder.header("Content-Range", content_range);
+                            }
+                            builder
+                                .body(Cow::Owned(audio.bytes))
+                                .expect("gagal membangun response stream audio")
+                        }
+                        Err(err) => {
+                            eprintln!("Audio stream error: {err}");
+                            Response::builder()
+                                .status(502)
+                                .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                                .body(Cow::Owned(err.into_bytes()))
+                                .expect("gagal membangun response error stream")
+                        }
+                    };
+                    responder.respond(response);
+                });
+                return;
+            }
+
+            responder.respond(serve_ui_asset(&path));
+        })
+        .with_url("app://localhost/index.html")
+        .with_ipc_handler(move |request| {
+            let body = request.body().to_string();
+            let _ = proxy.send_event(UserEvent::IpcMessage(body));
+        })
+        .build(&window)?;
+
+    let mut app_state = AppState::default();
+    let initial_has_cookies = ytmusic::find_cookies_file().is_some();
+    app_state.sync_cookies_status(
+        initial_has_cookies,
+        ytmusic::app_config_dir().to_string_lossy().to_string(),
+    );
+
+    // 1. Instant Startup: muat cache terakhir & AI playlists dari disk (< 2ms)!
+    if let Some(cached) = ytmusic::load_state_cache() {
+        app_state.restore_cache(cached);
+        for t in app_state.tracks.iter().take(3) {
+            ytmusic::prefetch_stream_url(&t.id);
+        }
+    }
+    app_state.ai_playlists = ai::load_ai_playlists();
+    app_state.active_ai_playlist = app_state.ai_playlists.first().cloned();
+
+    // 2. Background Revalidate paralel: tarik data segar untuk Akun, Home, & New Releases sekaligus
+    if initial_has_cookies {
+        let acc_proxy = bg_proxy.clone();
+        std::thread::spawn(move || {
+            let res = ytmusic::fetch_account_data();
+            let _ = acc_proxy.send_event(UserEvent::AccountLoaded(res));
+        });
+    }
+
+    app_state.set_tracks_loading();
+    {
+        let home_proxy = bg_proxy.clone();
+        std::thread::spawn(move || {
+            let res = ytmusic::fetch_home_tracks();
+            let _ = home_proxy.send_event(UserEvent::TracksLoaded(res));
+        });
+    }
+
+    app_state.set_releases_loading();
+    {
+        let rel_proxy = bg_proxy.clone();
+        std::thread::spawn(move || {
+            let res = ytmusic::fetch_new_releases();
+            let _ = rel_proxy.send_event(UserEvent::NewReleasesLoaded(res));
+        });
+    }
+
+    // Jendela login opsional untuk Sign in ke YouTube Music (mirip popup login BitChord/Avyra)
+    let mut login_window: Option<(tao::window::Window, wry::WebView)> = None;
+
+    event_loop.run(move |event, target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if window_id == window.id() {
+                    *control_flow = ControlFlow::Exit;
+                } else if let Some((ref lw, ref lwv)) = login_window
+                    && window_id == lw.id()
+                {
+                    let _ = extract_and_save_login_cookies(lwv);
+                    login_window = None;
+                    app_state.sync_cookies_status(
+                        ytmusic::find_cookies_file().is_some(),
+                        ytmusic::app_config_dir().to_string_lossy().to_string(),
+                    );
+                    if let Ok(script) = ipc::build_state_script(&app_state) {
+                        let _ = webview.evaluate_script(&script);
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::CheckLoginCookies) => {
+                let logged_in = login_window
+                    .as_ref()
+                    .map(|(_, lwv)| extract_and_save_login_cookies(lwv))
+                    .unwrap_or(false);
+
+                if logged_in {
+                    // Login berhasil -> tutup popup login, tarik data akun + refresh Home pribadi!
+                    login_window = None;
+                    window.set_focus();
+                    app_state.sync_cookies_status(
+                        true,
+                        ytmusic::app_config_dir().to_string_lossy().to_string(),
+                    );
+                    app_state.set_tracks_loading();
+                    if let Ok(script) = ipc::build_state_script(&app_state) {
+                        let _ = webview.evaluate_script(&script);
+                    }
+
+                    let acc_proxy = bg_proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = ytmusic::fetch_account_data();
+                        let _ = acc_proxy.send_event(UserEvent::AccountLoaded(res));
+                    });
+
+                    let home_proxy = bg_proxy.clone();
+                    std::thread::spawn(move || {
+                        let res = ytmusic::fetch_home_tracks();
+                        let _ = home_proxy.send_event(UserEvent::TracksLoaded(res));
+                    });
+                }
+            }
+            Event::UserEvent(UserEvent::AccountLoaded(result)) => {
+                match result {
+                    Ok(data) => {
+                        app_state.set_account_data(data.profile, data.playlists);
+                        ytmusic::save_state_cache(&app_state.to_cache_snapshot());
+                    }
+                    Err(err) => eprintln!("Account fetch error: {err}"),
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::PlaylistLoaded(result)) => {
+                match result {
+                    Ok(tracks) => {
+                        if let Some(first) = tracks.first() {
+                            ytmusic::prefetch_stream_url(&first.id);
+                        }
+                        app_state.set_playlist_loaded(tracks);
+                    }
+                    Err(err) => {
+                        eprintln!("Playlist fetch error: {err}");
+                        app_state.set_playlist_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::AiPlaylistGenerated(result)) => {
+                match result {
+                    Ok(playlist) => {
+                        if let Some(first) = playlist.tracks.first() {
+                            ytmusic::prefetch_stream_url(&first.id);
+                        }
+                        app_state.add_ai_playlist(playlist);
+                        ai::save_ai_playlists(&app_state.ai_playlists);
+                    }
+                    Err(err) => {
+                        eprintln!("Gemini AI error: {err}");
+                        app_state.set_ai_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            #[cfg(debug_assertions)]
+            Event::UserEvent(UserEvent::ReloadUi) => {
+                let _ = webview.evaluate_script("location.reload();");
+            }
+            Event::UserEvent(UserEvent::TracksLoaded(result)) => {
+                match result {
+                    Ok(tracks) => {
+                        // Pre-cache 3 lagu teratas Home di background (1 per waktu) supaya klik langsung bunyi!
+                        for t in tracks.iter().take(3) {
+                            ytmusic::prefetch_stream_url(&t.id);
+                        }
+                        app_state.set_tracks_loaded(tracks);
+                        ytmusic::save_state_cache(&app_state.to_cache_snapshot());
+                    }
+                    Err(err) => {
+                        eprintln!("YouTube Music Home error: {err}");
+                        app_state.set_tracks_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::NewReleasesLoaded(result)) => {
+                match result {
+                    Ok(releases) => {
+                        app_state.set_releases_loaded(releases);
+                        ytmusic::save_state_cache(&app_state.to_cache_snapshot());
+                    }
+                    Err(err) => {
+                        eprintln!("YouTube Music New Releases error: {err}");
+                        app_state.set_releases_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::SearchLoaded(result)) => {
+                match result {
+                    Ok(results) => app_state.set_search_loaded(results),
+                    Err(err) => {
+                        eprintln!("YouTube Music search error: {err}");
+                        app_state.set_search_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::IpcMessage(raw_json)) => {
+                match ipc::handle_message(&raw_json, &mut app_state) {
+                    Ok(IpcOutcome::EvalScript(script)) => {
+                        if let Err(err) = webview.evaluate_script(&script) {
+                            eprintln!("Gagal mengirim script ke WebView: {err}");
+                        }
+                    }
+                    Ok(IpcOutcome::FetchHomeTracks) => {
+                        if !app_state.is_loading_tracks {
+                            app_state.set_tracks_loading();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = ytmusic::fetch_home_tracks();
+                                let _ = thread_proxy.send_event(UserEvent::TracksLoaded(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::FetchNewReleases) => {
+                        if !app_state.is_loading_releases {
+                            app_state.set_releases_loading();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = ytmusic::fetch_new_releases();
+                                let _ = thread_proxy.send_event(UserEvent::NewReleasesLoaded(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::FetchPlaylist { id, title }) => {
+                        app_state.set_playlist_loading(id.clone(), title);
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = ytmusic::fetch_playlist_tracks(&id);
+                            let _ = thread_proxy.send_event(UserEvent::PlaylistLoaded(res));
+                        });
+                    }
+                    Ok(IpcOutcome::SearchTracks(query)) => {
+                        let trimmed = query.trim().to_string();
+                        if trimmed.is_empty() {
+                            app_state.clear_search();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+                        } else {
+                            app_state.set_search_loading(trimmed.clone());
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = ytmusic::search_tracks(&trimmed);
+                                let _ = thread_proxy.send_event(UserEvent::SearchLoaded(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::GenerateAiPlaylist { prompt, count }) => {
+                        if !app_state.is_generating_ai {
+                            app_state.set_ai_generating();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+
+                            let ai_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = ai::generate_playlist(&prompt, count);
+                                let _ = ai_proxy.send_event(UserEvent::AiPlaylistGenerated(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::OpenAiPlaylist(id)) => {
+                        app_state.open_ai_playlist(&id);
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                    }
+                    Ok(IpcOutcome::DeleteAiPlaylist(id)) => {
+                        app_state.delete_ai_playlist(&id);
+                        ai::save_ai_playlists(&app_state.ai_playlists);
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                    }
+                    Ok(IpcOutcome::PrefetchTrack(id)) => {
+                        if !id.is_empty() {
+                            std::thread::spawn(move || {
+                                ytmusic::prefetch_stream_url(&id);
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::OpenLoginWindow) => {
+                        if let Some((ref lw, _)) = login_window {
+                            lw.set_focus();
+                        } else if let Ok(lw) = WindowBuilder::new()
+                            .with_title("Sign in — YouTube Music")
+                            .with_window_icon(load_window_icon())
+                            .with_inner_size(LogicalSize::new(500.0, 660.0))
+                            .build(target)
+                        {
+                            let login_proxy = bg_proxy.clone();
+                            if let Ok(lwv) = WebViewBuilder::new()
+                                .with_url(
+                                    "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://music.youtube.com/",
+                                )
+                                .with_on_page_load_handler(move |load_event, url| {
+                                    if matches!(load_event, PageLoadEvent::Finished)
+                                        && url.starts_with("https://music.youtube.com")
+                                    {
+                                        let _ = login_proxy.send_event(UserEvent::CheckLoginCookies);
+                                    }
+                                })
+                                .build(&lw)
+                            {
+                                login_window = Some((lw, lwv));
+                            }
+                        }
+                    }
+                    Ok(IpcOutcome::SignOut) => {
+                        ytmusic::clear_cookies_file();
+                        ytmusic::clear_state_cache();
+                        app_state.sync_cookies_status(
+                            false,
+                            ytmusic::app_config_dir().to_string_lossy().to_string(),
+                        );
+                        app_state.set_tracks_loading();
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                        let home_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = ytmusic::fetch_home_tracks();
+                            let _ = home_proxy.send_event(UserEvent::TracksLoaded(res));
+                        });
+                    }
+                    Ok(IpcOutcome::DragWindow) => {
+                        let _ = window.drag_window();
+                    }
+                    Ok(IpcOutcome::MinimizeWindow) => {
+                        window.set_minimized(true);
+                    }
+                    Ok(IpcOutcome::ToggleMaximizeWindow) => {
+                        window.set_maximized(!window.is_maximized());
+                    }
+                    Ok(IpcOutcome::CloseWindow) => {
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    Err(err) => {
+                        eprintln!("IPC error: {err}");
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+}
