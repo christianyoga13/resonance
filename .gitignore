@@ -1,4 +1,6 @@
 /target
+/dist
+/release-out
 .env
 .env.local
 cookies.txt
