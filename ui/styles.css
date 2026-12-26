@@ -156,8 +156,12 @@ body {
 
 .content {
   flex: 1;
-  padding: 12px 24px 104px;
+  padding: 12px 24px 24px;
   overflow: auto;
+}
+
+.main-area.has-player .content {
+  padding-bottom: 104px;
 }
 
 .title-page {
@@ -611,6 +615,10 @@ body {
   justify-content: center;
   pointer-events: none;
   z-index: 15;
+}
+
+.player-dock[hidden] {
+  display: none;
 }
 
 .player-bar {
