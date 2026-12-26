@@ -87,7 +87,6 @@
             <div class="section-header">
               <div class="section-title-group">
                 <h2 class="section-title">Latest Releases</h2>
-                <span class="section-badge">${releases.length} items</span>
               </div>
             </div>
             <div class="releases-grid">

@@ -4,6 +4,8 @@
 //   bekas pemutaran terakhir tetap tampil dan langsung bisa di-play.
 (function () {
   const STORAGE_KEY = "resonance:last_playback";
+  const HISTORY_KEY = "resonance:play_history";
+  const MAX_HISTORY = 24;
 
   const mainArea = document.querySelector(".main-area");
   const playerDock = document.getElementById("player-dock");
@@ -89,7 +91,7 @@
 
   function highlightActiveTrack() {
     const id = currentTrack?.id || "";
-    document.querySelectorAll(".song-card, .track-row").forEach((el) => {
+    document.querySelectorAll(".song-card, .track-row, .recent-hero, .row-card").forEach((el) => {
       el.classList.toggle("playing", Boolean(id) && el.dataset.trackId === id);
     });
   }
@@ -99,7 +101,12 @@
     showPlayerBar();
     titleEl.textContent = track.title || "Untitled";
     artistEl.textContent = track.artist || "Unknown Artist";
-    durationEl.textContent = track.duration_label || formatTime(track.duration);
+    const hasLabel = track.duration_label && track.duration_label !== "—";
+    durationEl.textContent = hasLabel
+      ? track.duration_label
+      : track.duration > 0
+        ? formatTime(track.duration)
+        : "0:00";
 
     const coverTag = track.cover_url
       ? `<img class="cover-img" src="${track.cover_url}" alt="" referrerpolicy="no-referrer" onerror="this.remove()" />`
@@ -139,10 +146,72 @@
     savePlaybackState(true);
   }
 
+  function loadPlayHistory() {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function recordPlayHistory(track) {
+    if (!track?.id) return;
+    const now = Date.now();
+    const list = loadPlayHistory();
+    const existingIdx = list.findIndex((item) => item.id === track.id);
+    if (existingIdx !== -1) {
+      const prev = list[existingIdx];
+      list.splice(existingIdx, 1);
+      list.unshift({
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        duration: track.duration,
+        duration_label: track.duration_label,
+        cover_url: track.cover_url,
+        play_count: (prev.play_count || 1) + 1,
+        last_played_at: now,
+      });
+    } else {
+      list.unshift({
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        duration: track.duration,
+        duration_label: track.duration_label,
+        cover_url: track.cover_url,
+        play_count: 1,
+        last_played_at: now,
+      });
+    }
+
+    // Urutkan berdasarkan kombinasi frekuensi putar & waktu terakhir diputar
+    list.sort((a, b) => {
+      const countDiff = (b.play_count || 1) - (a.play_count || 1);
+      if (countDiff !== 0) return countDiff;
+      return (b.last_played_at || 0) - (a.last_played_at || 0);
+    });
+
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
+    } catch (_) {
+      // Abaikan jika storage penuh
+    }
+  }
+
+  window.getRecentTracks = function () {
+    return loadPlayHistory();
+  };
+
   function playTrackFromQueue(index) {
     if (index < 0 || index >= queue.length) return;
     currentIndex = index;
     currentTrack = queue[index];
+    recordPlayHistory(currentTrack);
     updateNowPlayingUI(currentTrack);
     startAudioForCurrentTrack(0);
   }
@@ -150,7 +219,7 @@
   // API global agar halaman mana pun bisa memanggil pemutar lagu
   window.playTrackById = function (trackId, sourceList) {
     const state = window.__appState || {};
-    const list =
+    let list =
       Array.isArray(sourceList) && sourceList.length > 0
         ? sourceList
         : window.currentPage === "Discover"
@@ -163,7 +232,26 @@
                 ? state.active_ai_playlist?.tracks || []
                 : state.tracks || [];
 
-    const idx = list.findIndex((t) => t.id === trackId);
+    let idx = list.findIndex((t) => t.id === trackId);
+    if (idx === -1 && Array.isArray(state.home_sections)) {
+      for (const sec of state.home_sections) {
+        const secTracks = Array.isArray(sec?.tracks) ? sec.tracks : [];
+        const secIdx = secTracks.findIndex((t) => t.id === trackId);
+        if (secIdx !== -1) {
+          list = secTracks;
+          idx = secIdx;
+          break;
+        }
+      }
+    }
+    if (idx === -1) {
+      const recent = loadPlayHistory();
+      const recentIdx = recent.findIndex((t) => t.id === trackId);
+      if (recentIdx !== -1) {
+        list = recent;
+        idx = recentIdx;
+      }
+    }
     if (idx === -1) return;
 
     queue = list;
@@ -174,7 +262,9 @@
 
   // Event delegation: klik kartu lagu atau baris lagu di Home / Discover / Playlist / AI Playlist
   document.addEventListener("click", (event) => {
-    const cardOrRow = event.target.closest(".song-card[data-track-id], .track-row[data-track-id]");
+    const cardOrRow = event.target.closest(
+      ".song-card[data-track-id], .track-row[data-track-id], .recent-hero[data-track-id], .row-card[data-track-id]"
+    );
     if (!cardOrRow) return;
     window.playTrackById(cardOrRow.dataset.trackId);
   });

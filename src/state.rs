@@ -1,7 +1,9 @@
 use serde::Serialize;
 
 use crate::ai::AiPlaylist;
-use crate::ytmusic::{AccountProfile, CachedSnapshot, MoodGenreSection, PlaylistItem, TrackItem};
+use crate::ytmusic::{
+    AccountProfile, CachedSnapshot, HomeSection, MoodGenreSection, PlaylistItem, TrackItem,
+};
 
 /// State aplikasi yang disimpan di sisi Rust dan dikirim ke UI lewat IPC.
 #[derive(Debug, Clone, Serialize)]
@@ -22,6 +24,8 @@ pub struct AppState {
     pub is_loading_playlist: bool,
     pub playlist_error: Option<String>,
     pub tracks: Vec<TrackItem>,
+    pub home_mixes: Vec<PlaylistItem>,
+    pub home_sections: Vec<HomeSection>,
     pub is_loading_tracks: bool,
     pub tracks_error: Option<String>,
     pub new_releases: Vec<TrackItem>,
@@ -60,6 +64,8 @@ impl Default for AppState {
             is_loading_playlist: false,
             playlist_error: None,
             tracks: Vec::new(),
+            home_mixes: Vec::new(),
+            home_sections: Vec::new(),
             is_loading_tracks: false,
             tracks_error: None,
             new_releases: Vec::new(),
@@ -129,8 +135,15 @@ impl AppState {
         self.tracks_error = None;
     }
 
-    pub fn set_tracks_loaded(&mut self, tracks: Vec<TrackItem>) {
+    pub fn set_tracks_loaded(
+        &mut self,
+        tracks: Vec<TrackItem>,
+        mixes: Vec<PlaylistItem>,
+        sections: Vec<HomeSection>,
+    ) {
         self.tracks = tracks;
+        self.home_mixes = mixes;
+        self.home_sections = sections;
         self.is_loading_tracks = false;
         self.tracks_error = None;
     }
@@ -235,6 +248,8 @@ impl AppState {
             self.playlists = cache.playlists;
         }
         self.tracks = cache.tracks;
+        self.home_mixes = cache.home_mixes;
+        self.home_sections = cache.home_sections;
         self.new_releases = cache.new_releases;
         self.mood_genres = cache.mood_genres;
     }
@@ -253,6 +268,8 @@ impl AppState {
             profile,
             playlists: self.playlists.clone(),
             tracks: self.tracks.clone(),
+            home_mixes: self.home_mixes.clone(),
+            home_sections: self.home_sections.clone(),
             new_releases: self.new_releases.clone(),
             mood_genres: self.mood_genres.clone(),
         }
