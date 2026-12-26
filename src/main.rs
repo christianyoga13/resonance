@@ -22,7 +22,7 @@ use crate::{
     ai::AiPlaylist,
     ipc::IpcOutcome,
     state::AppState,
-    ytmusic::{AccountData, TrackItem},
+    ytmusic::{AccountData, MoodGenreSection, PlaylistItem, TrackItem},
 };
 
 /// Event custom yang dikirim dari IPC handler / thread background ke event loop utama.
@@ -35,6 +35,8 @@ enum UserEvent {
     TracksLoaded(Result<Vec<TrackItem>, String>),
     NewReleasesLoaded(Result<Vec<TrackItem>, String>),
     SearchLoaded(Result<Vec<TrackItem>, String>),
+    MoodGenresLoaded(Result<Vec<MoodGenreSection>, String>),
+    MoodCategoryLoaded(Result<Vec<PlaylistItem>, String>),
     CheckLoginCookies,
     #[cfg(debug_assertions)]
     ReloadUi,
@@ -352,6 +354,15 @@ fn main() -> wry::Result<()> {
         });
     }
 
+    app_state.set_mood_genres_loading();
+    {
+        let mg_proxy = bg_proxy.clone();
+        std::thread::spawn(move || {
+            let res = ytmusic::fetch_moods_and_genres();
+            let _ = mg_proxy.send_event(UserEvent::MoodGenresLoaded(res));
+        });
+    }
+
     // Jendela login opsional untuk Sign in ke YouTube Music (mirip popup login BitChord/Avyra)
     let mut login_window: Option<(tao::window::Window, wry::WebView)> = None;
 
@@ -509,6 +520,33 @@ fn main() -> wry::Result<()> {
                     let _ = webview.evaluate_script(&script);
                 }
             }
+            Event::UserEvent(UserEvent::MoodGenresLoaded(result)) => {
+                match result {
+                    Ok(sections) => {
+                        app_state.set_mood_genres_loaded(sections);
+                        ytmusic::save_state_cache(&app_state.to_cache_snapshot());
+                    }
+                    Err(err) => {
+                        eprintln!("YouTube Music Moods & Genres error: {err}");
+                        app_state.set_mood_genres_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::MoodCategoryLoaded(result)) => {
+                match result {
+                    Ok(playlists) => app_state.set_category_loaded(playlists),
+                    Err(err) => {
+                        eprintln!("YouTube Music Mood Category error: {err}");
+                        app_state.set_category_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
             Event::UserEvent(UserEvent::IpcMessage(raw_json)) => {
                 match ipc::handle_message(&raw_json, &mut app_state) {
                     Ok(IpcOutcome::EvalScript(script)) => {
@@ -574,6 +612,38 @@ fn main() -> wry::Result<()> {
                                 let res = ytmusic::search_tracks(&trimmed);
                                 let _ = thread_proxy.send_event(UserEvent::SearchLoaded(res));
                             });
+                        }
+                    }
+                    Ok(IpcOutcome::FetchMoodGenres) => {
+                        if !app_state.is_loading_mood_genres {
+                            app_state.set_mood_genres_loading();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = ytmusic::fetch_moods_and_genres();
+                                let _ = thread_proxy.send_event(UserEvent::MoodGenresLoaded(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::FetchMoodCategory { params, title }) => {
+                        app_state.set_category_loading(params.clone(), title);
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = ytmusic::fetch_mood_category_playlists(&params);
+                            let _ = thread_proxy.send_event(UserEvent::MoodCategoryLoaded(res));
+                        });
+                    }
+                    Ok(IpcOutcome::ClearMoodCategory) => {
+                        app_state.clear_category();
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
                         }
                     }
                     Ok(IpcOutcome::GenerateAiPlaylist { prompt, count }) => {

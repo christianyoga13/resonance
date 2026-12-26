@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::ai::AiPlaylist;
-use crate::ytmusic::{AccountProfile, CachedSnapshot, PlaylistItem, TrackItem};
+use crate::ytmusic::{AccountProfile, CachedSnapshot, MoodGenreSection, PlaylistItem, TrackItem};
 
 /// State aplikasi yang disimpan di sisi Rust dan dikirim ke UI lewat IPC.
 #[derive(Debug, Clone, Serialize)]
@@ -31,6 +31,14 @@ pub struct AppState {
     pub search_results: Vec<TrackItem>,
     pub is_searching: bool,
     pub search_error: Option<String>,
+    pub mood_genres: Vec<MoodGenreSection>,
+    pub is_loading_mood_genres: bool,
+    pub mood_genres_error: Option<String>,
+    pub active_category_title: String,
+    pub active_category_params: Option<String>,
+    pub category_playlists: Vec<PlaylistItem>,
+    pub is_loading_category: bool,
+    pub category_error: Option<String>,
 }
 
 impl Default for AppState {
@@ -61,6 +69,14 @@ impl Default for AppState {
             search_results: Vec::new(),
             is_searching: false,
             search_error: None,
+            mood_genres: Vec::new(),
+            is_loading_mood_genres: false,
+            mood_genres_error: None,
+            active_category_title: String::new(),
+            active_category_params: None,
+            category_playlists: Vec::new(),
+            is_loading_category: false,
+            category_error: None,
         }
     }
 }
@@ -164,6 +180,49 @@ impl AppState {
         self.search_error = Some(err);
     }
 
+    pub fn set_mood_genres_loading(&mut self) {
+        self.is_loading_mood_genres = true;
+        self.mood_genres_error = None;
+    }
+
+    pub fn set_mood_genres_loaded(&mut self, sections: Vec<MoodGenreSection>) {
+        self.mood_genres = sections;
+        self.is_loading_mood_genres = false;
+        self.mood_genres_error = None;
+    }
+
+    pub fn set_mood_genres_error(&mut self, err: String) {
+        self.is_loading_mood_genres = false;
+        self.mood_genres_error = Some(err);
+    }
+
+    pub fn set_category_loading(&mut self, params: String, title: String) {
+        self.active_category_params = Some(params);
+        self.active_category_title = title;
+        self.category_playlists.clear();
+        self.is_loading_category = true;
+        self.category_error = None;
+    }
+
+    pub fn set_category_loaded(&mut self, playlists: Vec<PlaylistItem>) {
+        self.category_playlists = playlists;
+        self.is_loading_category = false;
+        self.category_error = None;
+    }
+
+    pub fn set_category_error(&mut self, err: String) {
+        self.is_loading_category = false;
+        self.category_error = Some(err);
+    }
+
+    pub fn clear_category(&mut self) {
+        self.active_category_params = None;
+        self.active_category_title.clear();
+        self.category_playlists.clear();
+        self.is_loading_category = false;
+        self.category_error = None;
+    }
+
     pub fn restore_cache(&mut self, cache: CachedSnapshot) {
         if let Some(profile) = cache.profile
             && self.has_cookies
@@ -177,6 +236,7 @@ impl AppState {
         }
         self.tracks = cache.tracks;
         self.new_releases = cache.new_releases;
+        self.mood_genres = cache.mood_genres;
     }
 
     pub fn to_cache_snapshot(&self) -> CachedSnapshot {
@@ -194,6 +254,7 @@ impl AppState {
             playlists: self.playlists.clone(),
             tracks: self.tracks.clone(),
             new_releases: self.new_releases.clone(),
+            mood_genres: self.mood_genres.clone(),
         }
     }
 
