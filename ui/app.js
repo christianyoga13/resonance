@@ -64,6 +64,64 @@ function escapeHtmlApp(text) {
     .replaceAll('"', "&quot;");
 }
 
+function renderPlaylistArtwork(coverUrl, tracks, sizeClass, fallbackIcon) {
+  const safeCover = (coverUrl || "").trim();
+  if (safeCover) {
+    return `
+      <div class="pl-art ${sizeClass}">
+        <i data-lucide="${fallbackIcon}"></i>
+        <img class="cover-img" src="${escapeHtmlApp(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />
+      </div>
+    `;
+  }
+
+  // Ambil maksimal 4 cover unik dari lagu di dalam playlist untuk grid kolase 2x2
+  const covers = [];
+  const seen = new Set();
+  if (Array.isArray(tracks)) {
+    for (const t of tracks) {
+      if (t?.cover_url && !seen.has(t.cover_url)) {
+        seen.add(t.cover_url);
+        covers.push(t.cover_url);
+        if (covers.length === 4) break;
+      }
+    }
+  }
+
+  if (covers.length >= 2) {
+    while (covers.length < 4) {
+      covers.push(covers[covers.length % covers.length] || covers[0]);
+    }
+    return `
+      <div class="pl-art ${sizeClass} collage">
+        ${covers
+          .slice(0, 4)
+          .map(
+            (url) =>
+              `<img src="${escapeHtmlApp(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'" />`
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  if (covers.length === 1) {
+    return `
+      <div class="pl-art ${sizeClass}">
+        <i data-lucide="${fallbackIcon}"></i>
+        <img class="cover-img" src="${escapeHtmlApp(covers[0])}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />
+      </div>
+    `;
+  }
+
+  return `
+    <div class="pl-art ${sizeClass}">
+      <i data-lucide="${fallbackIcon}"></i>
+    </div>
+  `;
+}
+window.renderPlaylistArtwork = renderPlaylistArtwork;
+
 function renderSidebarPlaylists(state) {
   const listEl = document.getElementById("sidebar-playlists");
   if (!listEl) return;
@@ -75,7 +133,7 @@ function renderSidebarPlaylists(state) {
       (pl) => `
         <li class="sidebar-playlist-item ai ${state.active_ai_playlist?.id === pl.id && window.currentPage === "AI Playlist" ? "active" : ""}"
             data-ai-playlist-id="${escapeHtmlApp(pl.id)}">
-          <i data-lucide="wand-2"></i>
+          ${renderPlaylistArtwork("", pl.tracks, "sm", "wand-2")}
           <span>${escapeHtmlApp(pl.title)}</span>
         </li>
       `
@@ -88,7 +146,7 @@ function renderSidebarPlaylists(state) {
         <li class="sidebar-playlist-item ${state.active_playlist_id === pl.id && window.currentPage === "Playlist" ? "active" : ""}"
             data-playlist-id="${escapeHtmlApp(pl.id)}"
             data-playlist-title="${escapeHtmlApp(pl.title)}">
-          <i data-lucide="list-music"></i>
+          ${renderPlaylistArtwork(pl.cover_url, state.active_playlist_id === pl.id ? state.playlist_tracks : [], "sm", "list-music")}
           <span>${escapeHtmlApp(pl.title)}</span>
         </li>
       `
@@ -103,6 +161,8 @@ function renderPlaylistPage(container, state) {
   if (!container) return;
   const title = state?.active_playlist_title || "Playlist";
   const tracks = Array.isArray(state?.playlist_tracks) ? state.playlist_tracks : [];
+  const activeMeta = (state?.playlists || []).find((p) => p.id === state?.active_playlist_id);
+  const heroArt = renderPlaylistArtwork(activeMeta?.cover_url || "", tracks, "lg", "list-music");
 
   let bodyHtml = "";
   if (state?.is_loading_playlist) {
@@ -167,9 +227,13 @@ function renderPlaylistPage(container, state) {
   }
 
   container.innerHTML = `
-    <div class="home-header">
-      <h1 class="title-page">${escapeHtmlApp(title)}</h1>
-      <span class="section-badge">${tracks.length} tracks</span>
+    <div class="playlist-hero">
+      ${heroArt}
+      <div class="playlist-hero-meta">
+        <span class="playlist-hero-label">Playlist</span>
+        <h1 class="title-page">${escapeHtmlApp(title)}</h1>
+        <span class="section-badge">${tracks.length} tracks</span>
+      </div>
     </div>
     ${bodyHtml}
   `;
