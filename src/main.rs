@@ -8,7 +8,7 @@ mod ytmusic;
 use std::borrow::Cow;
 
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
     window::{Icon, WindowBuilder},
@@ -40,6 +40,19 @@ enum UserEvent {
     CheckLoginCookies,
     #[cfg(debug_assertions)]
     ReloadUi,
+}
+
+/// Ukuran jendela Mini Player (logis) — jendela yang sama diperkecil, audio tetap berjalan.
+const MINI_W: f64 = 420.0;
+const MINI_H: f64 = 130.0;
+const MINI_MIN_W: f64 = 340.0;
+const MINI_MIN_H: f64 = 120.0;
+
+/// Geometri jendela sebelum masuk Mini Player, dipakai untuk mengembalikan tampilan penuh.
+struct SavedWindowGeometry {
+    size: PhysicalSize<u32>,
+    position: Option<PhysicalPosition<i32>>,
+    maximized: bool,
 }
 
 /// Melayani file statis dari folder `ui/` lewat custom protocol `app://`.
@@ -292,6 +305,7 @@ fn main() -> wry::Result<()> {
         .expect("gagal membuat window");
 
     let webview = WebViewBuilder::new()
+        .with_background_color((27, 36, 51, 255))
         .with_asynchronous_custom_protocol("app".into(), |_webview_id, request, responder| {
             let path = request.uri().path().to_string();
 
@@ -401,6 +415,10 @@ fn main() -> wry::Result<()> {
 
     // Jendela login opsional untuk Sign in ke YouTube Music (mirip popup login BitChord/Avyra)
     let mut login_window: Option<(tao::window::Window, wry::WebView)> = None;
+
+    // Status Mini Player (jendela diperkecil + opsi selalu di atas)
+    let mut mini_mode = false;
+    let mut saved_geometry: Option<SavedWindowGeometry> = None;
 
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -767,7 +785,60 @@ fn main() -> wry::Result<()> {
                         window.set_minimized(true);
                     }
                     Ok(IpcOutcome::ToggleMaximizeWindow) => {
-                        window.set_maximized(!window.is_maximized());
+                        if !mini_mode {
+                            window.set_maximized(!window.is_maximized());
+                        }
+                    }
+                    Ok(IpcOutcome::SetMiniPlayer { enabled, pinned }) => {
+                        if enabled && !mini_mode {
+                            mini_mode = true;
+                            let was_maximized = window.is_maximized();
+                            if was_maximized {
+                                window.set_maximized(false);
+                            }
+                            saved_geometry = Some(SavedWindowGeometry {
+                                size: window.inner_size(),
+                                position: window.outer_position().ok(),
+                                maximized: was_maximized,
+                            });
+
+                            window.set_min_inner_size(Some(LogicalSize::new(MINI_MIN_W, MINI_MIN_H)));
+                            window.set_inner_size(LogicalSize::new(MINI_W, MINI_H));
+
+                            // Letakkan di pojok kanan bawah monitor (di atas taskbar)
+                            if let Some(monitor) = window.current_monitor() {
+                                let scale = window.scale_factor();
+                                let mp = monitor.position();
+                                let ms = monitor.size();
+                                let w = (MINI_W * scale).round() as i32;
+                                let h = (MINI_H * scale).round() as i32;
+                                let margin = (24.0 * scale).round() as i32;
+                                let taskbar = (56.0 * scale).round() as i32;
+                                window.set_outer_position(PhysicalPosition::new(
+                                    mp.x + ms.width as i32 - w - margin,
+                                    mp.y + ms.height as i32 - h - margin - taskbar,
+                                ));
+                            }
+                            window.set_always_on_top(pinned);
+                        } else if !enabled && mini_mode {
+                            mini_mode = false;
+                            window.set_always_on_top(false);
+                            window.set_min_inner_size(Some(LogicalSize::new(820.0, 540.0)));
+                            if let Some(saved) = saved_geometry.take() {
+                                window.set_inner_size(saved.size);
+                                if let Some(pos) = saved.position {
+                                    window.set_outer_position(pos);
+                                }
+                                if saved.maximized {
+                                    window.set_maximized(true);
+                                }
+                            }
+                        }
+                    }
+                    Ok(IpcOutcome::SetAlwaysOnTop(pinned)) => {
+                        if mini_mode {
+                            window.set_always_on_top(pinned);
+                        }
                     }
                     Ok(IpcOutcome::CloseWindow) => {
                         *control_flow = ControlFlow::Exit;

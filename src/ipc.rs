@@ -23,6 +23,8 @@ pub enum IpcCommand {
     DragWindow,
     Minimize,
     ToggleMaximize,
+    SetMiniPlayer { enabled: bool, pinned: bool },
+    SetAlwaysOnTop { pinned: bool },
     Close,
 }
 
@@ -46,6 +48,8 @@ pub enum IpcOutcome {
     DragWindow,
     MinimizeWindow,
     ToggleMaximizeWindow,
+    SetMiniPlayer { enabled: bool, pinned: bool },
+    SetAlwaysOnTop(bool),
     CloseWindow,
 }
 
@@ -76,6 +80,10 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
         IpcCommand::DragWindow => Ok(IpcOutcome::DragWindow),
         IpcCommand::Minimize => Ok(IpcOutcome::MinimizeWindow),
         IpcCommand::ToggleMaximize => Ok(IpcOutcome::ToggleMaximizeWindow),
+        IpcCommand::SetMiniPlayer { enabled, pinned } => {
+            Ok(IpcOutcome::SetMiniPlayer { enabled, pinned })
+        }
+        IpcCommand::SetAlwaysOnTop { pinned } => Ok(IpcOutcome::SetAlwaysOnTop(pinned)),
         IpcCommand::Close => Ok(IpcOutcome::CloseWindow),
     }
 }
