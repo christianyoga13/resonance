@@ -72,7 +72,6 @@
               <button class="refresh-btn" id="ai-delete-btn" title="Hapus AI playlist ini">
                 <i data-lucide="trash-2"></i>
               </button>
-              <span class="section-badge">${tracks.length} tracks</span>
             </div>
           </div>
         </div>

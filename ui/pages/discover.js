@@ -132,7 +132,6 @@
             <div class="section-header">
               <div class="section-title-group">
                 <h2 class="section-title">${escapeHtml(section.title)}</h2>
-                <span class="section-badge">${section.items.length}</span>
               </div>
             </div>
             <div class="genre-grid">
@@ -168,7 +167,6 @@
               <span>Moods &amp; Genres</span>
             </button>
             <h2 class="section-title">${escapeHtml(title)}</h2>
-            ${!state?.is_loading_category ? `<span class="section-badge">${playlists.length} playlists</span>` : ""}
           </div>
         </div>
         ${bodyHtml}
@@ -291,7 +289,6 @@
       <div class="section-header">
         <div class="section-title-group">
           <h2 class="section-title">Search Results</h2>
-          <span class="section-badge">${results.length} found</span>
         </div>
       </div>
       <div class="track-list-header">

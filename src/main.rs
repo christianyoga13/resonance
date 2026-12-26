@@ -22,7 +22,7 @@ use crate::{
     ai::AiPlaylist,
     ipc::IpcOutcome,
     state::AppState,
-    ytmusic::{AccountData, MoodGenreSection, PlaylistItem, TrackItem},
+    ytmusic::{AccountData, HomeData, MoodGenreSection, PlaylistItem, TrackItem},
 };
 
 /// Event custom yang dikirim dari IPC handler / thread background ke event loop utama.
@@ -32,7 +32,7 @@ enum UserEvent {
     AccountLoaded(Result<AccountData, String>),
     PlaylistLoaded(Result<Vec<TrackItem>, String>),
     AiPlaylistGenerated(Result<AiPlaylist, String>),
-    TracksLoaded(Result<Vec<TrackItem>, String>),
+    TracksLoaded(Result<HomeData, String>),
     NewReleasesLoaded(Result<Vec<TrackItem>, String>),
     SearchLoaded(Result<Vec<TrackItem>, String>),
     MoodGenresLoaded(Result<Vec<MoodGenreSection>, String>),
@@ -376,7 +376,7 @@ fn main() -> wry::Result<()> {
     {
         let home_proxy = bg_proxy.clone();
         std::thread::spawn(move || {
-            let res = ytmusic::fetch_home_tracks();
+            let res = ytmusic::fetch_home_data();
             let _ = home_proxy.send_event(UserEvent::TracksLoaded(res));
         });
     }
@@ -454,7 +454,7 @@ fn main() -> wry::Result<()> {
 
                     let home_proxy = bg_proxy.clone();
                     std::thread::spawn(move || {
-                        let res = ytmusic::fetch_home_tracks();
+                        let res = ytmusic::fetch_home_data();
                         let _ = home_proxy.send_event(UserEvent::TracksLoaded(res));
                     });
                 }
@@ -512,12 +512,12 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::TracksLoaded(result)) => {
                 match result {
-                    Ok(tracks) => {
+                    Ok(home) => {
                         // Pre-cache 3 lagu teratas Home di background (1 per waktu) supaya klik langsung bunyi!
-                        for t in tracks.iter().take(3) {
+                        for t in home.tracks.iter().take(3) {
                             ytmusic::prefetch_stream_url(&t.id);
                         }
-                        app_state.set_tracks_loaded(tracks);
+                        app_state.set_tracks_loaded(home.tracks, home.mixes, home.sections);
                         ytmusic::save_state_cache(&app_state.to_cache_snapshot());
                     }
                     Err(err) => {
@@ -599,7 +599,7 @@ fn main() -> wry::Result<()> {
 
                             let thread_proxy = bg_proxy.clone();
                             std::thread::spawn(move || {
-                                let res = ytmusic::fetch_home_tracks();
+                                let res = ytmusic::fetch_home_data();
                                 let _ = thread_proxy.send_event(UserEvent::TracksLoaded(res));
                             });
                         }
@@ -756,7 +756,7 @@ fn main() -> wry::Result<()> {
                         }
                         let home_proxy = bg_proxy.clone();
                         std::thread::spawn(move || {
-                            let res = ytmusic::fetch_home_tracks();
+                            let res = ytmusic::fetch_home_data();
                             let _ = home_proxy.send_event(UserEvent::TracksLoaded(res));
                         });
                     }

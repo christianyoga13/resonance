@@ -232,7 +232,6 @@ function renderPlaylistPage(container, state) {
       <div class="playlist-hero-meta">
         <span class="playlist-hero-label">Playlist</span>
         <h1 class="title-page">${escapeHtmlApp(title)}</h1>
-        <span class="section-badge">${tracks.length} tracks</span>
       </div>
     </div>
     ${bodyHtml}

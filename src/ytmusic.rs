@@ -242,6 +242,27 @@ pub struct MoodGenreSection {
     pub items: Vec<MoodGenreItem>,
 }
 
+/// Satu section/shelf asli dari halaman Home YouTube Music
+/// (mis. "Listen again", "Mixed for you", "Forgotten favorites", "Today's Hits", dll.).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HomeSection {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub tracks: Vec<TrackItem>,
+    #[serde(default)]
+    pub playlists: Vec<PlaylistItem>,
+}
+
+/// Data lengkap untuk halaman Home (lagu + playlist Mix For You + section asli YT Music).
+#[derive(Debug, Clone)]
+pub struct HomeData {
+    pub tracks: Vec<TrackItem>,
+    pub mixes: Vec<PlaylistItem>,
+    pub sections: Vec<HomeSection>,
+}
+
 /// Snapshot cache lokal (`%APPDATA%\Resonance\state_cache.json`) agar saat app dibuka
 /// semua data langsung tampil instan (`0ms`) sambil di-refresh di background.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -249,6 +270,10 @@ pub struct CachedSnapshot {
     pub profile: Option<AccountProfile>,
     pub playlists: Vec<PlaylistItem>,
     pub tracks: Vec<TrackItem>,
+    #[serde(default)]
+    pub home_mixes: Vec<PlaylistItem>,
+    #[serde(default)]
+    pub home_sections: Vec<HomeSection>,
     pub new_releases: Vec<TrackItem>,
     #[serde(default)]
     pub mood_genres: Vec<MoodGenreSection>,
@@ -425,6 +450,7 @@ pub fn fetch_playlist_tracks(browse_id: &str) -> Result<Vec<TrackItem>, String> 
 
     let json = innertube_post(&client, "browse", json!({ "browseId": browse_id }))?;
     collect_tracks(&json, &mut tracks, &mut seen, 50);
+    fill_missing_durations(client, &mut [&mut tracks]);
 
     if let Ok(mut cache) = playlist_cache().lock() {
         cache.insert(browse_id.to_string(), tracks.clone());
@@ -458,19 +484,40 @@ pub fn save_netscape_cookies(entries: &[(String, String, bool, i64, String, Stri
         .map_err(|err| format!("Gagal menyimpan session cookies: {err}"))
 }
 
-/// Mengambil daftar lagu untuk halaman **Home**:
-/// - Jika sudah login -> prioritaskan feed pribadi `FEmusic_home` (Listen Again / Quick Picks).
-/// - Jika Guest (atau kosong) -> chart resmi `Top 100 Songs Global` + `FEmusic_explore`.
-pub fn fetch_home_tracks() -> Result<Vec<TrackItem>, String> {
+/// Mengambil data untuk halaman **Home** (lagu + playlist *Mix For You* + section asli YouTube Music):
+/// - Memanggil `FEmusic_home` (+ 1 continuation jika perlu) agar seluruh shelf seperti
+///   *Listen again*, *Mixed for you*, *Forgotten favorites*, *Recommended albums*, dll. ikut terbawa.
+/// - Jika Guest atau data kurang -> lengkapi dari chart `Top 100 Songs Global` & `FEmusic_explore`.
+pub fn fetch_home_data() -> Result<HomeData, String> {
     let client = build_http_client(15)?;
     let mut tracks = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen_tracks = HashSet::new();
+    let mut mixes = Vec::new();
+    let mut seen_mixes = HashSet::new();
+    let mut sections = Vec::new();
+    let mut seen_sections = HashSet::new();
 
-    if load_innertube_auth().is_some()
-        && let Ok(home_json) =
-            innertube_post(&client, "browse", json!({ "browseId": "FEmusic_home" }))
+    if let Ok(home_json) =
+        innertube_post(&client, "browse", json!({ "browseId": "FEmusic_home" }))
     {
-        collect_tracks(&home_json, &mut tracks, &mut seen, 24);
+        collect_home_sections(&home_json, &mut sections, &mut seen_sections);
+        collect_tracks(&home_json, &mut tracks, &mut seen_tracks, 24);
+        collect_playlists(&home_json, &mut mixes, &mut seen_mixes, 12);
+
+        // Tarik 1 halaman continuation dari FEmusic_home jika shelf masih sedikit (< 5)
+        if sections.len() < 5
+            && let Some(cont_token) = extract_continuation_token(&home_json)
+            && let Ok(cont_json) =
+                innertube_post(&client, "browse", json!({ "continuation": cont_token }))
+        {
+            collect_home_sections(&cont_json, &mut sections, &mut seen_sections);
+            if tracks.len() < 24 {
+                collect_tracks(&cont_json, &mut tracks, &mut seen_tracks, 24);
+            }
+            if mixes.len() < 12 {
+                collect_playlists(&cont_json, &mut mixes, &mut seen_mixes, 12);
+            }
+        }
     }
 
     if tracks.len() < 12
@@ -480,21 +527,41 @@ pub fn fetch_home_tracks() -> Result<Vec<TrackItem>, String> {
             json!({ "browseId": "VLPL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i" }),
         )
     {
-        collect_tracks(&chart_json, &mut tracks, &mut seen, 24);
+        collect_tracks(&chart_json, &mut tracks, &mut seen_tracks, 24);
     }
 
-    if tracks.len() < 12
+    if (tracks.len() < 12 || mixes.len() < 6 || sections.len() < 3)
         && let Ok(explore_json) =
             innertube_post(&client, "browse", json!({ "browseId": "FEmusic_explore" }))
     {
-        collect_tracks(&explore_json, &mut tracks, &mut seen, 24);
+        if sections.len() < 4 {
+            collect_home_sections(&explore_json, &mut sections, &mut seen_sections);
+        }
+        if tracks.len() < 12 {
+            collect_tracks(&explore_json, &mut tracks, &mut seen_tracks, 24);
+        }
+        if mixes.len() < 6 {
+            collect_playlists(&explore_json, &mut mixes, &mut seen_mixes, 12);
+        }
     }
 
-    if tracks.is_empty() {
+    if tracks.is_empty() && mixes.is_empty() && sections.is_empty() {
         return Err("Tidak ada lagu yang ditemukan dari YouTube Music".to_string());
     }
 
-    Ok(tracks)
+    sections.truncate(8);
+    {
+        let mut groups: Vec<&mut Vec<TrackItem>> = vec![&mut tracks];
+        for sec in sections.iter_mut() {
+            groups.push(&mut sec.tracks);
+        }
+        fill_missing_durations(client, &mut groups);
+    }
+    Ok(HomeData {
+        tracks,
+        mixes,
+        sections,
+    })
 }
 
 /// Mengambil daftar rilis terbaru untuk halaman **New Releases** (`FEmusic_explore` / search).
@@ -520,6 +587,8 @@ pub fn fetch_new_releases() -> Result<Vec<TrackItem>, String> {
         )?;
         collect_tracks(&search_json, &mut tracks, &mut seen, 20);
     }
+
+    fill_missing_durations(client, &mut [&mut tracks]);
 
     if tracks.is_empty() {
         return Err("Tidak ada rilis baru yang ditemukan dari YouTube Music".to_string());
@@ -580,6 +649,70 @@ pub fn fetch_mood_category_playlists(params: &str) -> Result<Vec<PlaylistItem>, 
     }
 
     Ok(playlists)
+}
+
+/// Banyak item di feed Home / playlist / explore (`musicTwoRowItemRenderer`) tidak membawa durasi.
+/// Durasinya dilengkapi lewat `music/get_queue` (1 request per 40 lagu) agar kolom durasi terisi.
+fn needs_duration(track: &TrackItem) -> bool {
+    track.duration <= 0.0 || track.duration_label.is_empty() || track.duration_label == "—"
+}
+
+fn collect_queue_durations(value: &Value, out: &mut HashMap<String, String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(renderer) = map.get("playlistPanelVideoRenderer")
+                && let Some(id) = renderer.get("videoId").and_then(Value::as_str)
+            {
+                let label = join_runs(renderer.pointer("/lengthText/runs"));
+                if looks_like_duration(&label) {
+                    out.insert(id.to_string(), label);
+                }
+            }
+            for child in map.values() {
+                collect_queue_durations(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_queue_durations(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn fill_missing_durations(client: &Client, groups: &mut [&mut Vec<TrackItem>]) {
+    let mut ids: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for group in groups.iter() {
+        for track in group.iter() {
+            if needs_duration(track) && seen.insert(track.id.clone()) {
+                ids.push(track.id.clone());
+            }
+        }
+    }
+    if ids.is_empty() {
+        return;
+    }
+
+    let mut found: HashMap<String, String> = HashMap::new();
+    for chunk in ids.chunks(40) {
+        if let Ok(json) = innertube_post(client, "music/get_queue", json!({ "videoIds": chunk })) {
+            collect_queue_durations(&json, &mut found);
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+
+    for group in groups.iter_mut() {
+        for track in group.iter_mut() {
+            if let Some(label) = found.get(&track.id) {
+                track.duration = parse_duration_secs(label);
+                track.duration_label = label.clone();
+            }
+        }
+    }
 }
 
 /// Mencari lagu di YouTube Music (`POST /youtubei/v1/search`).
@@ -1508,7 +1641,7 @@ fn parse_playlist_item(item: &Value) -> Option<PlaylistItem> {
     let browse_id = item
         .pointer("/navigationEndpoint/browseEndpoint/browseId")
         .and_then(Value::as_str)?;
-    if !browse_id.starts_with("VL") && browse_id != "LM" {
+    if !browse_id.starts_with("VL") && !browse_id.starts_with("MPREb_") && browse_id != "LM" {
         return None;
     }
 
@@ -1526,6 +1659,78 @@ fn parse_playlist_item(item: &Value) -> Option<PlaylistItem> {
         subtitle,
         cover_url,
     })
+}
+
+fn extract_continuation_token(value: &Value) -> Option<String> {
+    let next = find_object_by_key(value, "nextContinuationData")?;
+    next.get("continuation")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn collect_home_sections(
+    value: &Value,
+    out: &mut Vec<HomeSection>,
+    seen_titles: &mut HashSet<String>,
+) {
+    if out.len() >= 10 {
+        return;
+    }
+
+    match value {
+        Value::Object(map) => {
+            if let Some(shelf) = map.get("musicCarouselShelfRenderer") {
+                let title = join_runs(
+                    shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title/runs"),
+                );
+                let subtitle = join_runs(
+                    shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/strapline/runs"),
+                );
+                let key = title.to_ascii_lowercase();
+
+                if !title.is_empty()
+                    && !key.contains("moods")
+                    && !key.contains("genres")
+                    && seen_titles.insert(key)
+                    && let Some(contents) = shelf.get("contents")
+                {
+                    let mut tracks = Vec::new();
+                    let mut seen_t = HashSet::new();
+                    collect_tracks(contents, &mut tracks, &mut seen_t, 18);
+
+                    let mut playlists = Vec::new();
+                    let mut seen_p = HashSet::new();
+                    collect_playlists(contents, &mut playlists, &mut seen_p, 12);
+
+                    if !tracks.is_empty() || !playlists.is_empty() {
+                        out.push(HomeSection {
+                            title,
+                            subtitle,
+                            tracks,
+                            playlists,
+                        });
+                    }
+                }
+            }
+
+            for child in map.values() {
+                collect_home_sections(child, out, seen_titles);
+                if out.len() >= 10 {
+                    return;
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for child in arr {
+                collect_home_sections(child, out, seen_titles);
+                if out.len() >= 10 {
+                    return;
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn collect_mood_genre_sections(value: &Value, out: &mut Vec<MoodGenreSection>) {
