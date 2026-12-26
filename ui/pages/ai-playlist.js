@@ -93,11 +93,7 @@
                   <div class="track-main">
                     <div class="track-thumb" style="background: #252a34;">
                       <i data-lucide="music"></i>
-                      ${
-                        t.cover_url
-                          ? `<img class="cover-img" src="${escapeHtml(t.cover_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`
-                          : ""
-                      }
+                      ${`<img class="cover-img" src="${escapeHtml(t.cover_url || `https://i.ytimg.com/vi/${encodeURIComponent(t.id)}/hqdefault.jpg`)}" alt="" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='https://i.ytimg.com/vi/${encodeURIComponent(t.id)}/hqdefault.jpg';}else{this.remove();}" />`}
                     </div>
                     <div class="track-meta">
                       <div class="track-title">${escapeHtml(t.title)}</div>

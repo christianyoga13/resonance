@@ -24,9 +24,13 @@
     return out;
   }
 
-  function coverImgTag(url) {
-    if (!url) return "";
-    return `<img class="cover-img" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`;
+  function coverImgTag(url, videoId) {
+    const src = url || (videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg` : "");
+    if (!src) return "";
+    const fallback = videoId
+      ? `if(!this.dataset.fb){this.dataset.fb=1;this.src='https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg';}else{this.remove();}`
+      : "this.remove()";
+    return `<img class="cover-img" src="${escapeHtml(src)}" alt="" referrerpolicy="no-referrer" onerror="${fallback}" />`;
   }
 
   function renderTrackCard(track) {
@@ -36,7 +40,7 @@
       <article class="song-card" data-track-id="${escapeHtml(track.id)}">
         <div class="cover-art">
           <i data-lucide="music" class="cover-icon"></i>
-          ${coverImgTag(track.cover_url)}
+          ${coverImgTag(track.cover_url, track.id)}
           <button class="play-overlay" title="Putar ${title}">
             <i data-lucide="play"></i>
           </button>
@@ -88,7 +92,7 @@
       <article class="recent-hero" data-track-id="${escapeHtml(hero.id)}" title="Putar ${heroTitle}">
         <div class="recent-hero-cover">
           <i data-lucide="music"></i>
-          ${coverImgTag(hero.cover_url)}
+          ${coverImgTag(hero.cover_url, hero.id)}
         </div>
         <div class="recent-hero-meta">
           <div class="recent-hero-label">Terakhir diputar</div>
@@ -123,7 +127,7 @@
       <article class="row-card" data-track-id="${escapeHtml(track.id)}" title="Putar ${title}">
         <div class="row-cover">
           <i data-lucide="music"></i>
-          ${coverImgTag(track.cover_url)}
+          ${coverImgTag(track.cover_url, track.id)}
         </div>
         <div class="row-meta">
           <div class="row-title">${title}</div>
@@ -198,7 +202,7 @@
         <div class="track-main">
           <div class="track-thumb">
             <i data-lucide="music"></i>
-            ${coverImgTag(track.cover_url)}
+            ${coverImgTag(track.cover_url, track.id)}
           </div>
           <div class="track-meta">
             <div class="track-title">${escapeHtml(track.title)}</div>

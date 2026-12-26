@@ -449,7 +449,21 @@ pub fn fetch_playlist_tracks(browse_id: &str) -> Result<Vec<TrackItem>, String> 
     let mut seen = HashSet::new();
 
     let json = innertube_post(&client, "browse", json!({ "browseId": browse_id }))?;
+    let header_cover = find_object_by_key(&json, "musicResponsiveHeaderRenderer")
+        .or_else(|| find_object_by_key(&json, "musicDetailHeaderRenderer"))
+        .map(extract_best_thumbnail)
+        .unwrap_or_default();
+
     collect_tracks(&json, &mut tracks, &mut seen, 50);
+    for track in tracks.iter_mut() {
+        if track.cover_url.is_empty() {
+            if !header_cover.is_empty() {
+                track.cover_url = header_cover.clone();
+            } else {
+                track.cover_url = yt_fallback_thumbnail(&track.id);
+            }
+        }
+    }
     fill_missing_durations(client, &mut [&mut tracks]);
 
     if let Ok(mut cache) = playlist_cache().lock() {
@@ -774,6 +788,93 @@ pub fn fetch_audio_stream(
     serve_local_audio_range(&audio_path, range_header)
 }
 
+const DIRECT_CLIENTS: [(&str, &str, &str); 3] = [
+    (
+        "ANDROID_VR",
+        "1.60.19",
+        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+    ),
+    (
+        "IOS",
+        "20.10.4",
+        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    ),
+    (
+        "VISIONOS",
+        "0.1",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    ),
+];
+
+fn resolve_client_stream_url(
+    client: &Client,
+    video_id: &str,
+    client_name: &str,
+    client_version: &str,
+    ua: &str,
+) -> Option<(String, String)> {
+    let body = json!({
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+        "context": {
+            "client": {
+                "clientName": client_name,
+                "clientVersion": client_version,
+                "hl": "en",
+                "gl": "US"
+            }
+        }
+    });
+
+    let res = client
+        .post(YT_PLAYER_ENDPOINT)
+        .header("User-Agent", ua)
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .ok()?;
+
+    if !res.status().is_success() {
+        return None;
+    }
+
+    let data = res.json::<Value>().ok()?;
+    if data.pointer("/playabilityStatus/status").and_then(Value::as_str) != Some("OK") {
+        return None;
+    }
+
+    let formats = data
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(Value::as_array)?;
+
+    let best = formats
+        .iter()
+        .filter(|f| {
+            let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+            mime.starts_with("audio/mp4") && f.get("url").and_then(Value::as_str).is_some()
+        })
+        .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+        .or_else(|| {
+            formats.iter().find(|f| {
+                let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+                mime.starts_with("audio/") && f.get("url").and_then(Value::as_str).is_some()
+            })
+        })?;
+
+    let url = best.get("url").and_then(Value::as_str)?;
+    let mime = best
+        .get("mimeType")
+        .and_then(Value::as_str)
+        .unwrap_or("audio/mp4")
+        .split(';')
+        .next()
+        .unwrap_or("audio/mp4")
+        .to_string();
+
+    Some((url.to_string(), mime))
+}
+
 fn resolve_direct_stream(video_id: &str) -> Result<(String, String, String), String> {
     if let Ok(cache) = direct_stream_cache().lock()
         && let Some(entry) = cache.get(video_id)
@@ -787,108 +888,22 @@ fn resolve_direct_stream(video_id: &str) -> Result<(String, String, String), Str
     }
 
     let client = build_http_client(12)?;
-    let clients = [
-        (
-            "IOS",
-            "20.10.4",
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-        ),
-        (
-            "ANDROID_VR",
-            "1.60.19",
-            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        ),
-        (
-            "VISIONOS",
-            "0.1",
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
-        ),
-    ];
-
-    for (client_name, client_version, ua) in clients {
-        let body = json!({
-            "videoId": video_id,
-            "contentCheckOk": true,
-            "racyCheckOk": true,
-            "context": {
-                "client": {
-                    "clientName": client_name,
-                    "clientVersion": client_version,
-                    "hl": "en",
-                    "gl": "US"
-                }
-            }
-        });
-
-        let Ok(res) = client
-            .post(YT_PLAYER_ENDPOINT)
-            .header("User-Agent", ua)
-            .header("Content-Type", "application/json")
-            .json(&body)
-            .send()
-        else {
-            continue;
-        };
-
-        if !res.status().is_success() {
-            continue;
-        }
-
-        let Ok(data) = res.json::<Value>() else {
-            continue;
-        };
-
-        if data.pointer("/playabilityStatus/status").and_then(Value::as_str) != Some("OK") {
-            continue;
-        }
-
-        let Some(formats) = data
-            .pointer("/streamingData/adaptiveFormats")
-            .and_then(Value::as_array)
-        else {
-            continue;
-        };
-
-        // Pilih audio/mp4 dengan bitrate terbaik yang punya URL langsung (tanpa cipher)
-        let best = formats
-            .iter()
-            .filter(|f| {
-                let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
-                mime.starts_with("audio/mp4") && f.get("url").and_then(Value::as_str).is_some()
-            })
-            .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-            .or_else(|| {
-                formats.iter().find(|f| {
-                    let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
-                    mime.starts_with("audio/") && f.get("url").and_then(Value::as_str).is_some()
-                })
-            });
-
-        if let Some(fmt) = best
-            && let Some(url) = fmt.get("url").and_then(Value::as_str)
+    for (client_name, client_version, ua) in DIRECT_CLIENTS {
+        if let Some((url, mime)) =
+            resolve_client_stream_url(client, video_id, client_name, client_version, ua)
         {
-            let mime = fmt
-                .get("mimeType")
-                .and_then(Value::as_str)
-                .unwrap_or("audio/mp4")
-                .split(';')
-                .next()
-                .unwrap_or("audio/mp4")
-                .to_string();
-
             if let Ok(mut cache) = direct_stream_cache().lock() {
                 cache.insert(
                     video_id.to_string(),
                     DirectStreamEntry {
-                        url: url.to_string(),
+                        url: url.clone(),
                         user_agent: ua.to_string(),
                         content_type: mime.clone(),
                         created_at: Instant::now(),
                     },
                 );
             }
-
-            return Ok((url.to_string(), ua.to_string(), mime));
+            return Ok((url, ua.to_string(), mime));
         }
     }
 
@@ -913,38 +928,30 @@ fn normalize_direct_range(range_header: Option<&str>) -> String {
     }
 }
 
-fn fetch_direct_innertube_stream(
-    video_id: &str,
-    range_header: Option<&str>,
-) -> Result<AudioResponse, String> {
-    let (url, ua, fallback_mime) = resolve_direct_stream(video_id)?;
-    let client = build_http_client(15)?;
-    let range = normalize_direct_range(range_header);
-
+fn try_fetch_stream_chunk(
+    client: &Client,
+    url: &str,
+    ua: &str,
+    fallback_mime: &str,
+    range: &str,
+) -> Result<AudioResponse, u16> {
     let res = client
-        .get(&url)
-        .header("User-Agent", &ua)
-        .header(reqwest::header::RANGE, &range)
+        .get(url)
+        .header("User-Agent", ua)
+        .header(reqwest::header::RANGE, range)
         .send()
-        .map_err(|err| format!("Direct stream gagal: {err}"))?;
+        .map_err(|_| 0u16)?;
 
     let status = res.status().as_u16();
-    if status == 403 || status == 410 {
-        if let Ok(mut cache) = direct_stream_cache().lock() {
-            cache.remove(video_id);
-        }
-        return Err(format!("Direct stream HTTP {status}"));
-    }
-
     if !res.status().is_success() {
-        return Err(format!("Direct stream HTTP {status}"));
+        return Err(status);
     }
 
     let content_type = res
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .unwrap_or(&fallback_mime)
+        .unwrap_or(fallback_mime)
         .to_string();
 
     let content_range = res
@@ -960,10 +967,7 @@ fn fetch_direct_innertube_stream(
         .map(|s| s.to_string())
         .or_else(|| Some("bytes".to_string()));
 
-    let bytes = res
-        .bytes()
-        .map_err(|err| format!("Gagal membaca chunk audio: {err}"))?
-        .to_vec();
+    let bytes = res.bytes().map_err(|_| 0u16)?.to_vec();
 
     Ok(AudioResponse {
         status,
@@ -972,6 +976,66 @@ fn fetch_direct_innertube_stream(
         accept_ranges,
         bytes,
     })
+}
+
+fn fetch_direct_innertube_stream(
+    video_id: &str,
+    range_header: Option<&str>,
+) -> Result<AudioResponse, String> {
+    let client = build_http_client(15)?;
+    let range = normalize_direct_range(range_header);
+
+    let cached_entry = direct_stream_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| {
+            cache
+                .get(video_id)
+                .filter(|e| e.created_at.elapsed() < DIRECT_STREAM_TTL)
+                .map(|e| (e.url.clone(), e.user_agent.clone(), e.content_type.clone()))
+        });
+
+    if let Some((url, ua, mime)) = cached_entry {
+        match try_fetch_stream_chunk(client, &url, &ua, &mime, &range) {
+            Ok(resp) => return Ok(resp),
+            Err(_) => {
+                if let Ok(mut cache) = direct_stream_cache().lock() {
+                    cache.remove(video_id);
+                }
+            }
+        }
+    }
+
+    let mut last_status = 0u16;
+    for (client_name, client_version, ua) in DIRECT_CLIENTS {
+        let Some((url, mime)) =
+            resolve_client_stream_url(client, video_id, client_name, client_version, ua)
+        else {
+            continue;
+        };
+
+        match try_fetch_stream_chunk(client, &url, ua, &mime, &range) {
+            Ok(resp) => {
+                if let Ok(mut cache) = direct_stream_cache().lock() {
+                    cache.insert(
+                        video_id.to_string(),
+                        DirectStreamEntry {
+                            url,
+                            user_agent: ua.to_string(),
+                            content_type: mime,
+                            created_at: Instant::now(),
+                        },
+                    );
+                }
+                return Ok(resp);
+            }
+            Err(status) => {
+                last_status = status;
+            }
+        }
+    }
+
+    Err(format!("Direct stream gagal (HTTP {last_status})"))
 }
 
 fn audio_cache_dir() -> Result<PathBuf, String> {
@@ -1333,7 +1397,10 @@ fn parse_responsive_item(item: &Value) -> Option<TrackItem> {
         final_dur_str
     };
 
-    let cover_url = extract_best_thumbnail(item);
+    let mut cover_url = extract_best_thumbnail(item);
+    if cover_url.is_empty() {
+        cover_url = yt_fallback_thumbnail(video_id);
+    }
 
     Some(TrackItem {
         id: video_id.to_string(),
@@ -1377,7 +1444,10 @@ fn parse_two_row_item(item: &Value) -> Option<TrackItem> {
         duration_str
     };
 
-    let cover_url = extract_best_thumbnail(item);
+    let mut cover_url = extract_best_thumbnail(item);
+    if cover_url.is_empty() {
+        cover_url = yt_fallback_thumbnail(video_id);
+    }
 
     Some(TrackItem {
         id: video_id.to_string(),
@@ -1485,10 +1555,19 @@ fn extract_meta_parts(parts: &[String]) -> (String, String, String) {
     (artist, album, duration)
 }
 
+fn yt_fallback_thumbnail(video_id: &str) -> String {
+    if video_id.is_empty() {
+        return String::new();
+    }
+    format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")
+}
+
 fn extract_best_thumbnail(item: &Value) -> String {
     let thumbs = item
         .pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
         .or_else(|| item.pointer("/thumbnailRenderer/musicThumbnailRenderer/thumbnail/thumbnails"))
+        .or_else(|| item.pointer("/thumbnail/croppedSquareThumbnailRenderer/thumbnail/thumbnails"))
+        .or_else(|| item.pointer("/thumbnail/thumbnails"))
         .and_then(Value::as_array);
 
     let Some(list) = thumbs else {
@@ -1504,7 +1583,9 @@ fn extract_best_thumbnail(item: &Value) -> String {
 
 fn upgrade_thumbnail_url(url: &str) -> String {
     if url.contains("lh3.googleusercontent.com")
-        && let Some((base, _)) = url.split_once('=')
+        && !url.contains('?')
+        && let Some((base, suffix)) = url.rsplit_once('=')
+        && (suffix.starts_with('w') || suffix.starts_with('s'))
     {
         return format!("{base}=w300-h300-l90-rj");
     }

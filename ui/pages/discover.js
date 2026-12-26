@@ -11,9 +11,13 @@
       .replaceAll('"', "&quot;");
   }
 
-  function coverImgTag(url) {
-    if (!url) return "";
-    return `<img class="cover-img" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`;
+  function coverImgTag(url, videoId) {
+    const src = url || (videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg` : "");
+    if (!src) return "";
+    const fallback = videoId
+      ? `if(!this.dataset.fb){this.dataset.fb=1;this.src='https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg';}else{this.remove();}`
+      : "this.remove()";
+    return `<img class="cover-img" src="${escapeHtml(src)}" alt="" referrerpolicy="no-referrer" onerror="${fallback}" />`;
   }
 
   function renderTrackRow(track, idx) {
@@ -26,7 +30,7 @@
         <div class="track-main">
           <div class="track-thumb">
             <i data-lucide="music"></i>
-            ${coverImgTag(track.cover_url)}
+            ${coverImgTag(track.cover_url, track.id)}
           </div>
           <div class="track-meta">
             <div class="track-title">${escapeHtml(track.title)}</div>
