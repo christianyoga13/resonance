@@ -53,24 +53,29 @@
     }
 
     const tracks = Array.isArray(playlist.tracks) ? playlist.tracks : [];
+    const heroArt = window.renderPlaylistArtwork
+      ? window.renderPlaylistArtwork("", tracks, "lg", "wand-2")
+      : "";
     return `
       <section class="home-section">
-        <div class="section-header">
-          <div class="section-title-group">
-            <h2 class="section-title">${escapeHtml(playlist.title)}</h2>
-            <span class="section-badge">${tracks.length} tracks</span>
-          </div>
-          <div class="ai-result-actions">
-            <button class="ai-play-all-btn" id="ai-play-all-btn">
-              <i data-lucide="play"></i>
-              <span>Play Queue</span>
-            </button>
-            <button class="refresh-btn" id="ai-delete-btn" title="Hapus AI playlist ini">
-              <i data-lucide="trash-2"></i>
-            </button>
+        <div class="playlist-hero">
+          ${heroArt}
+          <div class="playlist-hero-meta">
+            <span class="playlist-hero-label">AI Playlist</span>
+            <h2 class="title-page">${escapeHtml(playlist.title)}</h2>
+            <div class="ai-prompt-caption">Prompt: "${escapeHtml(playlist.prompt)}"</div>
+            <div class="ai-result-actions">
+              <button class="ai-play-all-btn" id="ai-play-all-btn">
+                <i data-lucide="play"></i>
+                <span>Play Queue</span>
+              </button>
+              <button class="refresh-btn" id="ai-delete-btn" title="Hapus AI playlist ini">
+                <i data-lucide="trash-2"></i>
+              </button>
+              <span class="section-badge">${tracks.length} tracks</span>
+            </div>
           </div>
         </div>
-        <div class="ai-prompt-caption">Prompt: "${escapeHtml(playlist.prompt)}"</div>
         <div class="track-list-header">
           <span class="col-num">#</span>
           <span>Title</span>
