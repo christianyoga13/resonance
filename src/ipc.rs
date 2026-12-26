@@ -11,6 +11,9 @@ pub enum IpcCommand {
     LoadNewReleases,
     LoadPlaylist { id: String, title: String },
     SearchTracks { query: String },
+    LoadMoodGenres,
+    LoadMoodCategory { params: String, title: String },
+    ClearMoodCategory,
     GenerateAiPlaylist { prompt: String, count: usize },
     OpenAiPlaylist { id: String },
     DeleteAiPlaylist { id: String },
@@ -31,6 +34,9 @@ pub enum IpcOutcome {
     FetchNewReleases,
     FetchPlaylist { id: String, title: String },
     SearchTracks(String),
+    FetchMoodGenres,
+    FetchMoodCategory { params: String, title: String },
+    ClearMoodCategory,
     GenerateAiPlaylist { prompt: String, count: usize },
     OpenAiPlaylist(String),
     DeleteAiPlaylist(String),
@@ -54,6 +60,11 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
         IpcCommand::LoadNewReleases => Ok(IpcOutcome::FetchNewReleases),
         IpcCommand::LoadPlaylist { id, title } => Ok(IpcOutcome::FetchPlaylist { id, title }),
         IpcCommand::SearchTracks { query } => Ok(IpcOutcome::SearchTracks(query)),
+        IpcCommand::LoadMoodGenres => Ok(IpcOutcome::FetchMoodGenres),
+        IpcCommand::LoadMoodCategory { params, title } => {
+            Ok(IpcOutcome::FetchMoodCategory { params, title })
+        }
+        IpcCommand::ClearMoodCategory => Ok(IpcOutcome::ClearMoodCategory),
         IpcCommand::GenerateAiPlaylist { prompt, count } => {
             Ok(IpcOutcome::GenerateAiPlaylist { prompt, count })
         }

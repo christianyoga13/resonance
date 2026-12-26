@@ -1,14 +1,5 @@
-// Komponen halaman Discover: pencarian lagu langsung ke YouTube Music InnerTube
+// Komponen halaman Discover: pencarian lagu & browse Moods/Genres resmi YouTube Music
 (function () {
-  const GRADIENTS = [
-    "linear-gradient(135deg, #06b6d4, #3b82f6)",
-    "linear-gradient(135deg, #8b5cf6, #ec4899)",
-    "linear-gradient(135deg, #10b981, #06b6d4)",
-    "linear-gradient(135deg, #f59e0b, #ef4444)",
-    "linear-gradient(135deg, #6366f1, #06b6d4)",
-    "linear-gradient(135deg, #ec4899, #f97316)",
-  ];
-
   let resultsEl = null;
   let debounceTimer = null;
 
@@ -20,13 +11,9 @@
       .replaceAll('"', "&quot;");
   }
 
-  function colorFor(index) {
-    return GRADIENTS[index % GRADIENTS.length];
-  }
-
-  function coverImgTag(track) {
-    if (!track.cover_url) return "";
-    return `<img class="cover-img" src="${escapeHtml(track.cover_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`;
+  function coverImgTag(url) {
+    if (!url) return "";
+    return `<img class="cover-img" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`;
   }
 
   function renderTrackRow(track, idx) {
@@ -37,9 +24,9 @@
           <i data-lucide="play" class="track-play-icon"></i>
         </div>
         <div class="track-main">
-          <div class="track-thumb" style="background: ${colorFor(idx)};">
+          <div class="track-thumb">
             <i data-lucide="music"></i>
-            ${coverImgTag(track)}
+            ${coverImgTag(track.cover_url)}
           </div>
           <div class="track-meta">
             <div class="track-title">${escapeHtml(track.title)}</div>
@@ -50,6 +37,198 @@
         <div class="track-duration">${escapeHtml(track.duration_label)}</div>
       </div>
     `;
+  }
+
+  function renderCategoryCard(item) {
+    return `
+      <div
+        class="genre-card"
+        role="button"
+        tabindex="0"
+        data-category-params="${escapeHtml(item.params)}"
+        data-category-title="${escapeHtml(item.title)}"
+      >
+        <div class="genre-name">${escapeHtml(item.title)}</div>
+      </div>
+    `;
+  }
+
+  function renderPlaylistCard(pl) {
+    return `
+      <div
+        class="song-card"
+        role="button"
+        tabindex="0"
+        data-discover-playlist-id="${escapeHtml(pl.id)}"
+        data-discover-playlist-title="${escapeHtml(pl.title)}"
+      >
+        <div class="cover-art">
+          <i data-lucide="list-music" class="cover-icon"></i>
+          ${coverImgTag(pl.cover_url)}
+        </div>
+        <div class="song-title">${escapeHtml(pl.title)}</div>
+        <div class="song-artist">${escapeHtml(pl.subtitle || "YouTube Music Playlist")}</div>
+      </div>
+    `;
+  }
+
+  function renderMoodGenresSkeleton() {
+    const cards = Array.from({ length: 8 })
+      .map(() => `<div class="skeleton" style="height: 76px; border-radius: 10px;"></div>`)
+      .join("");
+    return `
+      <section class="home-section">
+        <div class="section-header">
+          <div class="skeleton skeleton-line" style="width: 150px; height: 16px; margin: 0;"></div>
+        </div>
+        <div class="genre-grid">${cards}</div>
+      </section>
+    `;
+  }
+
+  function renderCategorySkeleton() {
+    const cards = Array.from({ length: 8 })
+      .map(
+        () => `
+          <div>
+            <div class="skeleton skeleton-card-cover"></div>
+            <div class="skeleton skeleton-line"></div>
+            <div class="skeleton skeleton-line short"></div>
+          </div>
+        `
+      )
+      .join("");
+    return `<div class="skeleton-cards-grid">${cards}</div>`;
+  }
+
+  function renderBrowseSections(state) {
+    const sections = Array.isArray(state?.mood_genres) ? state.mood_genres : [];
+
+    if (state?.is_loading_mood_genres && sections.length === 0) {
+      return renderMoodGenresSkeleton();
+    }
+
+    if (state?.mood_genres_error && sections.length === 0) {
+      return `
+        <div class="home-banner error">
+          <span>${escapeHtml(state.mood_genres_error)}</span>
+          <button type="button" class="retry-btn" id="discover-retry-moods">Coba lagi</button>
+        </div>
+      `;
+    }
+
+    if (sections.length === 0) {
+      return `
+        <div class="home-empty">
+          Kategori Mood & Genre belum dimuat.
+        </div>
+      `;
+    }
+
+    return sections
+      .map(
+        (section) => `
+          <section class="home-section">
+            <div class="section-header">
+              <div class="section-title-group">
+                <h2 class="section-title">${escapeHtml(section.title)}</h2>
+                <span class="section-badge">${section.items.length}</span>
+              </div>
+            </div>
+            <div class="genre-grid">
+              ${section.items.map(renderCategoryCard).join("")}
+            </div>
+          </section>
+        `
+      )
+      .join("");
+  }
+
+  function renderCategoryView(state) {
+    const title = state?.active_category_title || "Category";
+    const playlists = Array.isArray(state?.category_playlists) ? state.category_playlists : [];
+
+    let bodyHtml = "";
+    if (state?.is_loading_category) {
+      bodyHtml = renderCategorySkeleton();
+    } else if (state?.category_error) {
+      bodyHtml = `<div class="home-banner error"><span>${escapeHtml(state.category_error)}</span></div>`;
+    } else if (playlists.length === 0) {
+      bodyHtml = `<div class="home-empty">Tidak ada playlist ditemukan untuk kategori ini.</div>`;
+    } else {
+      bodyHtml = `<div class="releases-grid">${playlists.map(renderPlaylistCard).join("")}</div>`;
+    }
+
+    return `
+      <section class="home-section">
+        <div class="section-header">
+          <div class="section-title-group">
+            <button type="button" class="refresh-btn" id="discover-back-btn">
+              <i data-lucide="arrow-left"></i>
+              <span>Moods &amp; Genres</span>
+            </button>
+            <h2 class="section-title">${escapeHtml(title)}</h2>
+            ${!state?.is_loading_category ? `<span class="section-badge">${playlists.length} playlists</span>` : ""}
+          </div>
+        </div>
+        ${bodyHtml}
+      </section>
+    `;
+  }
+
+  function bindInteractiveElements() {
+    if (!resultsEl) return;
+
+    resultsEl.querySelectorAll(".genre-card[data-category-params]").forEach((card) => {
+      const open = () => {
+        const params = card.dataset.categoryParams || "";
+        const title = card.dataset.categoryTitle || "Category";
+        if (!params || !window.sendToRust) return;
+        window.sendToRust({ action: "load_mood_category", params, title });
+      };
+      card.addEventListener("click", open);
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      });
+    });
+
+    resultsEl.querySelectorAll(".song-card[data-discover-playlist-id]").forEach((card) => {
+      const openPlaylist = () => {
+        const id = card.dataset.discoverPlaylistId || "";
+        const title = card.dataset.discoverPlaylistTitle || "Playlist";
+        if (!id || !window.sendToRust) return;
+        window.currentPage = "Playlist";
+        window.sendToRust({ action: "load_playlist", id, title });
+      };
+      card.addEventListener("click", openPlaylist);
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openPlaylist();
+        }
+      });
+    });
+
+    const backBtn = resultsEl.querySelector("#discover-back-btn");
+    if (backBtn) {
+      backBtn.addEventListener("click", () => {
+        if (window.sendToRust) {
+          window.sendToRust({ action: "clear_mood_category" });
+        }
+      });
+    }
+
+    const retryBtn = resultsEl.querySelector("#discover-retry-moods");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => {
+        if (window.sendToRust) {
+          window.sendToRust({ action: "load_mood_genres" });
+        }
+      });
+    }
   }
 
   function renderResults(state) {
@@ -87,11 +266,15 @@
     }
 
     if (!query) {
-      resultsEl.innerHTML = `
-        <div class="home-empty">
-          Ketik judul lagu, artis, atau album di kolom pencarian untuk mencari langsung di YouTube Music.
-        </div>
-      `;
+      if (state?.active_category_params) {
+        resultsEl.innerHTML = renderCategoryView(state);
+      } else {
+        resultsEl.innerHTML = renderBrowseSections(state);
+      }
+      bindInteractiveElements();
+      if (window.lucide) {
+        window.lucide.createIcons();
+      }
       return;
     }
 
@@ -144,6 +327,14 @@
       search_results: [],
       is_searching: false,
       search_error: null,
+      mood_genres: [],
+      is_loading_mood_genres: false,
+      mood_genres_error: null,
+      active_category_params: null,
+      active_category_title: "",
+      category_playlists: [],
+      is_loading_category: false,
+      category_error: null,
     };
 
     container.innerHTML = `
@@ -200,6 +391,14 @@
 
     updateClearVisibility();
     renderResults(state);
+
+    if (
+      (!Array.isArray(state.mood_genres) || state.mood_genres.length === 0) &&
+      !state.is_loading_mood_genres &&
+      window.sendToRust
+    ) {
+      window.sendToRust({ action: "load_mood_genres" });
+    }
 
     if (window.lucide) {
       window.lucide.createIcons();

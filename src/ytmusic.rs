@@ -51,6 +51,9 @@ static UNPLAYABLE_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = O
 /// Cache playlist yang sudah dibuka di memori agar klik ulang instan (0ms).
 static PLAYLIST_CACHE: OnceLock<Mutex<HashMap<String, Vec<TrackItem>>>> = OnceLock::new();
 
+/// Cache daftar playlist per kategori Mood/Genre (`params` -> playlists).
+static MOOD_CATEGORY_CACHE: OnceLock<Mutex<HashMap<String, Vec<PlaylistItem>>>> = OnceLock::new();
+
 /// Worker tunggal untuk pre-cache audio di background (1 lagu per waktu agar tidak membebani CPU/jaringan).
 static PREFETCH_TX: OnceLock<Mutex<mpsc::Sender<String>>> = OnceLock::new();
 
@@ -59,6 +62,10 @@ static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
 fn playlist_cache() -> &'static Mutex<HashMap<String, Vec<TrackItem>>> {
     PLAYLIST_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn mood_category_cache() -> &'static Mutex<HashMap<String, Vec<PlaylistItem>>> {
+    MOOD_CATEGORY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn prefetch_sender() -> mpsc::Sender<String> {
@@ -221,6 +228,20 @@ pub struct TrackItem {
     pub cover_url: String,
 }
 
+/// Satu item kategori Mood atau Genre resmi dari YouTube Music (`FEmusic_moods_and_genres`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoodGenreItem {
+    pub title: String,
+    pub params: String,
+}
+
+/// Kelompok kategori dari YouTube Music (mis. `Moods & moments` dan `Genres`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoodGenreSection {
+    pub title: String,
+    pub items: Vec<MoodGenreItem>,
+}
+
 /// Snapshot cache lokal (`%APPDATA%\Resonance\state_cache.json`) agar saat app dibuka
 /// semua data langsung tampil instan (`0ms`) sambil di-refresh di background.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -229,6 +250,8 @@ pub struct CachedSnapshot {
     pub playlists: Vec<PlaylistItem>,
     pub tracks: Vec<TrackItem>,
     pub new_releases: Vec<TrackItem>,
+    #[serde(default)]
+    pub mood_genres: Vec<MoodGenreSection>,
 }
 
 pub fn load_state_cache() -> Option<CachedSnapshot> {
@@ -503,6 +526,60 @@ pub fn fetch_new_releases() -> Result<Vec<TrackItem>, String> {
     }
 
     Ok(tracks)
+}
+
+/// Mengambil daftar kategori **Moods & moments** dan **Genres** resmi dari YouTube Music
+/// (`POST /youtubei/v1/browse` dengan `browseId: "FEmusic_moods_and_genres"`).
+pub fn fetch_moods_and_genres() -> Result<Vec<MoodGenreSection>, String> {
+    let client = build_http_client(15)?;
+    let json = innertube_post(
+        &client,
+        "browse",
+        json!({ "browseId": "FEmusic_moods_and_genres" }),
+    )?;
+
+    let mut sections = Vec::new();
+    collect_mood_genre_sections(&json, &mut sections);
+
+    if sections.is_empty() {
+        return Err("Tidak ada kategori Mood & Genre dari YouTube Music".to_string());
+    }
+
+    Ok(sections)
+}
+
+/// Mengambil daftar playlist kurasi untuk satu kategori Mood/Genre YouTube Music
+/// (`browseId: "FEmusic_moods_and_genres_category"` + `params`).
+pub fn fetch_mood_category_playlists(params: &str) -> Result<Vec<PlaylistItem>, String> {
+    if params.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+
+    if let Ok(cache) = mood_category_cache().lock()
+        && let Some(cached) = cache.get(params)
+    {
+        return Ok(cached.clone());
+    }
+
+    let client = build_http_client(15)?;
+    let json = innertube_post(
+        &client,
+        "browse",
+        json!({
+            "browseId": "FEmusic_moods_and_genres_category",
+            "params": params
+        }),
+    )?;
+
+    let mut playlists = Vec::new();
+    let mut seen = HashSet::new();
+    collect_playlists(&json, &mut playlists, &mut seen, 24);
+
+    if let Ok(mut cache) = mood_category_cache().lock() {
+        cache.insert(params.to_string(), playlists.clone());
+    }
+
+    Ok(playlists)
 }
 
 /// Mencari lagu di YouTube Music (`POST /youtubei/v1/search`).
@@ -1449,4 +1526,58 @@ fn parse_playlist_item(item: &Value) -> Option<PlaylistItem> {
         subtitle,
         cover_url,
     })
+}
+
+fn collect_mood_genre_sections(value: &Value, out: &mut Vec<MoodGenreSection>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(grid) = map.get("gridRenderer") {
+                let title = join_runs(grid.pointer("/header/gridHeaderRenderer/title/runs"));
+                let mut items = Vec::new();
+                let mut seen = HashSet::new();
+
+                if let Some(arr) = grid.get("items").and_then(Value::as_array) {
+                    for entry in arr {
+                        let Some(btn) = entry.get("musicNavigationButtonRenderer") else {
+                            continue;
+                        };
+                        let label = join_runs(btn.pointer("/buttonText/runs"));
+                        let params = btn
+                            .pointer("/clickCommand/browseEndpoint/params")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string();
+
+                        if !label.is_empty() && !params.is_empty() && seen.insert(params.clone()) {
+                            items.push(MoodGenreItem {
+                                title: label,
+                                params,
+                            });
+                        }
+                    }
+                }
+
+                if !items.is_empty() {
+                    out.push(MoodGenreSection {
+                        title: if title.is_empty() {
+                            String::from("Browse")
+                        } else {
+                            title
+                        },
+                        items,
+                    });
+                }
+            }
+
+            for child in map.values() {
+                collect_mood_genre_sections(child, out);
+            }
+        }
+        Value::Array(arr) => {
+            for child in arr {
+                collect_mood_genre_sections(child, out);
+            }
+        }
+        _ => {}
+    }
 }
