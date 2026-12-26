@@ -1193,6 +1193,77 @@ input {
   padding: 16px 14px 8px 22px;
 }
 
+.sidebar-section-header {
+  padding: 16px 14px 4px 22px;
+}
+
+.library-list {
+  margin-top: 2px;
+}
+
+.artist-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.artist-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 12px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.artist-card:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.artist-avatar {
+  position: relative;
+  width: 100%;
+  max-width: 128px;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.artist-avatar svg {
+  width: 28px;
+  height: 28px;
+}
+
+.artist-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artist-role {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+@media (max-width: 1000px) {
+  .artist-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .icon-btn {
   flex: none;
   width: 20px;

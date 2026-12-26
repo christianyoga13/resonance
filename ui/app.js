@@ -53,6 +53,12 @@ window.onRustMessage = function (state) {
     renderPlaylistPage(contentEl, state);
   } else if (window.currentPage === "AI Playlist" && window.updateAiPlaylistPage) {
     window.updateAiPlaylistPage(state);
+  } else if (window.currentPage === "Artists" && window.renderArtistsPage) {
+    window.renderArtistsPage(contentEl, state);
+  } else if (window.currentPage === "Podcasts" && window.renderPodcastsPage) {
+    window.renderPodcastsPage(contentEl, state);
+  } else if (window.currentPage === "Made For You" && window.renderMadeForYouPage) {
+    window.renderMadeForYouPage(contentEl, state);
   }
 };
 
@@ -411,6 +417,15 @@ function showPage(label) {
     if (!window.__appState?.new_releases?.length && !window.__appState?.is_loading_releases) {
       sendToRust({ action: "load_new_releases" });
     }
+  } else if (label === "Artists" && window.renderArtistsPage) {
+    window.renderArtistsPage(contentEl, window.__appState);
+  } else if (label === "Podcasts" && window.renderPodcastsPage) {
+    window.renderPodcastsPage(contentEl, window.__appState);
+    if (!window.__appState?.podcasts?.length && !window.__appState?.is_loading_podcasts) {
+      sendToRust({ action: "load_podcasts", query: null });
+    }
+  } else if (label === "Made For You" && window.renderMadeForYouPage) {
+    window.renderMadeForYouPage(contentEl, window.__appState);
   } else if (contentEl) {
     contentEl.innerHTML = `<h1 class="title-page">${label}</h1>`;
   }
