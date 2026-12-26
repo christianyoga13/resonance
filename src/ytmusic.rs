@@ -175,6 +175,25 @@ pub fn prune_audio_cache() {
     }
 }
 
+/// Menghapus seluruh file cache audio sementara di `%TEMP%\resonance-audio` dan cache URL stream.
+pub fn clear_audio_cache() {
+    if let Ok(mut cache) = direct_stream_cache().lock() {
+        cache.clear();
+    }
+    let Ok(dir) = audio_cache_dir() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 fn http_client() -> Result<&'static Client, String> {
     if let Some(c) = HTTP_CLIENT.get() {
         return Ok(c);

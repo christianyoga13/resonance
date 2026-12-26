@@ -85,6 +85,10 @@ fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
             "ui/pages/ai-playlist.js",
             "application/javascript; charset=utf-8",
         ),
+        "/pages/settings.js" => (
+            "ui/pages/settings.js",
+            "application/javascript; charset=utf-8",
+        ),
         "/resonance.png" => ("ui/resonance.png", "image/png"),
         _ => {
             return Response::builder()
@@ -145,6 +149,11 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
             "application/javascript; charset=utf-8",
             include_bytes!("../ui/pages/ai-playlist.js"),
         ),
+        "/pages/settings.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/settings.js"),
+        ),
         "/resonance.png" => (200, "image/png", include_bytes!("../ui/resonance.png")),
         _ => (404, "text/plain; charset=utf-8", b"Not Found"),
     };
@@ -161,7 +170,7 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
 fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use std::time::{Duration, SystemTime};
 
-    const WATCHED_FILES: [&str; 8] = [
+    const WATCHED_FILES: [&str; 9] = [
         "ui/index.html",
         "ui/styles.css",
         "ui/app.js",
@@ -170,6 +179,7 @@ fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
         "ui/pages/discover.js",
         "ui/pages/new-releases.js",
         "ui/pages/ai-playlist.js",
+        "ui/pages/settings.js",
     ];
 
     fn snapshot_mtimes() -> Vec<Option<SystemTime>> {
@@ -733,6 +743,9 @@ fn main() -> wry::Result<()> {
                                 ytmusic::prefetch_stream_url(&id);
                             });
                         }
+                    }
+                    Ok(IpcOutcome::ClearAudioCache) => {
+                        std::thread::spawn(ytmusic::clear_audio_cache);
                     }
                     Ok(IpcOutcome::OpenLoginWindow) => {
                         if let Some((ref lw, _)) = login_window {

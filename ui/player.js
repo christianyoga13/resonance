@@ -5,7 +5,53 @@
 (function () {
   const STORAGE_KEY = "resonance:last_playback";
   const HISTORY_KEY = "resonance:play_history";
+  const SETTINGS_KEY = "resonance:settings";
   const MAX_HISTORY = 24;
+
+  const DEFAULT_SETTINGS = {
+    autoplay: true,
+    repeat: "all", // "off" | "all" | "one"
+    shuffle: false,
+    rememberPlayback: true,
+  };
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return { ...DEFAULT_SETTINGS, ...(parsed && typeof parsed === "object" ? parsed : {}) };
+    } catch (_) {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  let playerSettings = loadSettings();
+
+  window.getPlayerSettings = function () {
+    return { ...playerSettings };
+  };
+
+  window.updatePlayerSettings = function (patch) {
+    playerSettings = { ...playerSettings, ...(patch || {}) };
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(playerSettings));
+      if (!playerSettings.rememberPlayback) {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch (_) {
+      // Abaikan jika storage tidak tersedia
+    }
+    syncModeButtons();
+    return { ...playerSettings };
+  };
+
+  window.clearPlayHistory = function () {
+    try {
+      localStorage.removeItem(HISTORY_KEY);
+    } catch (_) {
+      // Abaikan
+    }
+  };
 
   const mainArea = document.querySelector(".main-area");
   const playerDock = document.getElementById("player-dock");
@@ -16,6 +62,8 @@
   const playBtn = document.getElementById("player-play");
   const prevBtn = document.getElementById("player-prev");
   const nextBtn = document.getElementById("player-next");
+  const shuffleBtn = document.getElementById("player-shuffle");
+  const repeatBtn = document.getElementById("player-repeat");
   const seekBar = document.getElementById("player-seek");
   const currentTimeEl = document.getElementById("player-current-time");
   const durationEl = document.getElementById("player-duration");
@@ -40,7 +88,7 @@
   }
 
   function savePlaybackState(force) {
-    if (!currentTrack) return;
+    if (!currentTrack || !playerSettings.rememberPlayback) return;
     const now = Date.now();
     if (!force && now - lastSaveMs < 2000) return;
     lastSaveMs = now;
@@ -88,6 +136,80 @@
     btn.innerHTML = `<i data-lucide="${iconName}"></i>`;
     if (window.lucide) window.lucide.createIcons();
   }
+
+  function repeatLabel(mode) {
+    if (mode === "one") return "Ulangi: 1 Lagu";
+    if (mode === "all") return "Ulangi: Semua";
+    return "Ulangi: Mati";
+  }
+
+  function syncModeButtons() {
+    const isShuffle = Boolean(playerSettings.shuffle);
+    const repeat = playerSettings.repeat || "all";
+    const repeatIcon = repeat === "one" ? "repeat-1" : "repeat";
+
+    shuffleBtn?.classList.toggle("active", isShuffle);
+    shuffleBtn?.setAttribute("title", isShuffle ? "Acak: Aktif" : "Acak: Mati");
+
+    repeatBtn?.classList.toggle("active", repeat !== "off");
+    repeatBtn?.setAttribute("title", repeatLabel(repeat));
+    setButtonIcon(repeatBtn, repeatIcon);
+
+    const plShuffle = document.getElementById("playlist-shuffle-btn");
+    if (plShuffle) {
+      plShuffle.classList.toggle("active", isShuffle);
+      plShuffle.setAttribute("title", isShuffle ? "Acak: Aktif" : "Putar Acak");
+    }
+
+    const plRepeat = document.getElementById("playlist-repeat-btn");
+    if (plRepeat) {
+      plRepeat.classList.toggle("active", repeat !== "off");
+      plRepeat.setAttribute("title", repeatLabel(repeat));
+      const labelSpan = plRepeat.querySelector("span");
+      const iconEl = plRepeat.querySelector("i, svg");
+      if (iconEl) {
+        const fresh = document.createElement("i");
+        fresh.setAttribute("data-lucide", repeatIcon);
+        iconEl.replaceWith(fresh);
+        if (window.lucide) window.lucide.createIcons();
+      }
+      if (labelSpan) {
+        labelSpan.textContent = repeat === "one" ? "Loop 1" : repeat === "all" ? "Loop All" : "Loop Off";
+      }
+    }
+  }
+
+  function pickNextIndex(step) {
+    if (queue.length <= 1) return 0;
+    if (playerSettings.shuffle) {
+      let nextIdx = currentIndex;
+      while (nextIdx === currentIndex) {
+        nextIdx = Math.floor(Math.random() * queue.length);
+      }
+      return nextIdx;
+    }
+    return (currentIndex + step + queue.length) % queue.length;
+  }
+
+  window.toggleShuffle = function () {
+    return window.updatePlayerSettings({ shuffle: !playerSettings.shuffle });
+  };
+
+  window.cycleRepeatMode = function () {
+    const order = ["off", "all", "one"];
+    const next = order[(order.indexOf(playerSettings.repeat) + 1) % order.length];
+    return window.updatePlayerSettings({ repeat: next });
+  };
+
+  window.playTrackList = function (tracks, options) {
+    if (!Array.isArray(tracks) || tracks.length === 0) return;
+    if (options && typeof options.shuffle === "boolean") {
+      window.updatePlayerSettings({ shuffle: options.shuffle });
+    }
+    queue = tracks.slice();
+    const startIdx = playerSettings.shuffle ? Math.floor(Math.random() * queue.length) : 0;
+    playTrackFromQueue(startIdx);
+  };
 
   function highlightActiveTrack() {
     const id = currentTrack?.id || "";
@@ -292,14 +414,22 @@
       savePlaybackState(true);
       return;
     }
-    const prevIdx = (currentIndex - 1 + queue.length) % queue.length;
+    const prevIdx = pickNextIndex(-1);
     playTrackFromQueue(prevIdx);
   });
 
   nextBtn?.addEventListener("click", () => {
     if (queue.length === 0) return;
-    const nextIdx = (currentIndex + 1) % queue.length;
+    const nextIdx = pickNextIndex(1);
     playTrackFromQueue(nextIdx);
+  });
+
+  shuffleBtn?.addEventListener("click", () => {
+    window.toggleShuffle();
+  });
+
+  repeatBtn?.addEventListener("click", () => {
+    window.cycleRepeatMode();
   });
 
   audio?.addEventListener("loadedmetadata", () => {
@@ -326,9 +456,24 @@
     setButtonIcon(playBtn, "play");
   });
   audio?.addEventListener("ended", () => {
-    if (queue.length > 0) {
-      const nextIdx = (currentIndex + 1) % queue.length;
-      playTrackFromQueue(nextIdx);
+    if (queue.length === 0) return;
+    if (playerSettings.repeat === "one") {
+      audio.currentTime = 0;
+      audio.play().catch((err) => console.error(err));
+      return;
+    }
+    if (!playerSettings.autoplay) {
+      setButtonIcon(playBtn, "play");
+      return;
+    }
+    if (playerSettings.shuffle) {
+      playTrackFromQueue(pickNextIndex(1));
+    } else if (currentIndex + 1 < queue.length) {
+      playTrackFromQueue(currentIndex + 1);
+    } else if (playerSettings.repeat === "all") {
+      playTrackFromQueue(0);
+    } else {
+      setButtonIcon(playBtn, "play");
     }
   });
 
@@ -404,11 +549,29 @@
     savePlaybackState(true);
   });
 
+  window.getPlayerVolume = function () {
+    return Math.round((audio ? audio.volume : lastVolume) * 100);
+  };
+
+  window.setPlayerVolume = function (percent) {
+    const clamped = Math.max(0, Math.min(100, Number(percent) || 0));
+    const vol = clamped / 100;
+    if (audio) {
+      audio.volume = vol;
+      audio.muted = vol === 0;
+    }
+    if (vol > 0) lastVolume = vol;
+    if (volumeBar) volumeBar.value = clamped;
+    updateVolumeIcon();
+    savePlaybackState(true);
+  };
+
   window.addEventListener("beforeunload", () => savePlaybackState(true));
 
   // Pulihkan bekas lagu terakhir saat app dibuka (kalau pernah memutar lagu sebelumnya).
   // Jika belum pernah memutar apa-apa, player-dock tetap tersembunyi (`hidden`).
   function restoreLastPlayback() {
+    if (!playerSettings.rememberPlayback) return;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
@@ -443,4 +606,5 @@
   }
 
   restoreLastPlayback();
+  syncModeButtons();
 })();

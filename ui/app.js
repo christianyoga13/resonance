@@ -53,6 +53,8 @@ window.onRustMessage = function (state) {
     renderPlaylistPage(contentEl, state);
   } else if (window.currentPage === "AI Playlist" && window.updateAiPlaylistPage) {
     window.updateAiPlaylistPage(state);
+  } else if (window.currentPage === "Settings" && window.renderSettingsPage) {
+    window.renderSettingsPage(contentEl, state);
   }
 };
 
@@ -226,16 +228,54 @@ function renderPlaylistPage(container, state) {
     `;
   }
 
+  const settings = window.getPlayerSettings ? window.getPlayerSettings() : { shuffle: false, repeat: "all" };
+  const repeatMode = settings.repeat || "all";
+  const repeatIcon = repeatMode === "one" ? "repeat-1" : "repeat";
+  const repeatText = repeatMode === "one" ? "Loop 1" : repeatMode === "all" ? "Loop All" : "Loop Off";
+
+  const actionsHtml =
+    tracks.length > 0 && !state?.is_loading_playlist
+      ? `
+        <div class="playlist-actions">
+          <button type="button" class="playlist-play-btn" id="playlist-play-btn" title="Putar Playlist">
+            <i data-lucide="play"></i>
+            <span>Play</span>
+          </button>
+          <button type="button" class="playlist-action-btn ${settings.shuffle ? "active" : ""}" id="playlist-shuffle-btn" title="${settings.shuffle ? "Acak: Aktif" : "Putar Acak"}">
+            <i data-lucide="shuffle"></i>
+            <span>Shuffle</span>
+          </button>
+          <button type="button" class="playlist-action-btn ${repeatMode !== "off" ? "active" : ""}" id="playlist-repeat-btn" title="Mode Ulang">
+            <i data-lucide="${repeatIcon}"></i>
+            <span>${repeatText}</span>
+          </button>
+        </div>
+      `
+      : "";
+
   container.innerHTML = `
     <div class="playlist-hero">
       ${heroArt}
       <div class="playlist-hero-meta">
         <span class="playlist-hero-label">Playlist</span>
         <h1 class="title-page">${escapeHtmlApp(title)}</h1>
+        ${actionsHtml}
       </div>
     </div>
     ${bodyHtml}
   `;
+
+  document.getElementById("playlist-play-btn")?.addEventListener("click", () => {
+    window.playTrackList?.(tracks);
+  });
+
+  document.getElementById("playlist-shuffle-btn")?.addEventListener("click", () => {
+    window.playTrackList?.(tracks, { shuffle: true });
+  });
+
+  document.getElementById("playlist-repeat-btn")?.addEventListener("click", () => {
+    window.cycleRepeatMode?.();
+  });
 
   if (window.lucide) window.lucide.createIcons();
   if (window.highlightActiveTrack) window.highlightActiveTrack();
@@ -262,9 +302,11 @@ document.addEventListener("click", (event) => {
 
 // Klik logo Gemini di titlebar (samping min/max/close) untuk membuka AI Playlist Generator
 const geminiBtn = document.getElementById("btn-open-ai");
+const settingsBtn = document.getElementById("btn-open-settings");
 
 function syncGeminiButtonState() {
   geminiBtn?.classList.toggle("active", window.currentPage === "AI Playlist");
+  settingsBtn?.classList.toggle("active", window.currentPage === "Settings");
 }
 
 geminiBtn?.addEventListener("click", () => {
@@ -349,6 +391,13 @@ btnPin?.addEventListener("click", () => {
   sendToRust({ action: "set_always_on_top", pinned: next });
 });
 
+window.isMiniPinned = isPinned;
+window.setMiniPinnedPreference = function (pinned) {
+  localStorage.setItem(PIN_KEY, pinned ? "1" : "0");
+  syncMiniButtons();
+  sendToRust({ action: "set_always_on_top", pinned: Boolean(pinned) });
+};
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && document.body.classList.contains("mini")) {
     setMiniMode(false);
@@ -383,6 +432,16 @@ userBtn?.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   if (accountMenu && !accountMenu.hidden && !event.target.closest(".user-wrapper")) {
     accountMenu.hidden = true;
+  }
+});
+
+document.getElementById("btn-open-settings")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (accountMenu) accountMenu.hidden = true;
+  window.currentPage = "Settings";
+  syncGeminiButtonState();
+  if (window.renderSettingsPage) {
+    window.renderSettingsPage(contentEl, window.__appState);
   }
 });
 
