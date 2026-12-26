@@ -1473,6 +1473,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "tao",
+ "windows",
  "winresource",
  "wry",
 ]
