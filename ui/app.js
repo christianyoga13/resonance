@@ -294,7 +294,7 @@ document.addEventListener("mousedown", (event) => {
   if (
     event.button === 0 &&
     event.target.closest("[data-drag-region]") &&
-    !event.target.closest(".win-btn, .gemini-btn")
+    !event.target.closest(".win-btn, .gemini-btn, button, input")
   ) {
     sendToRust({ action: "drag_window" });
   }
@@ -302,12 +302,60 @@ document.addEventListener("mousedown", (event) => {
 
 document.addEventListener("dblclick", (event) => {
   if (
+    !document.body.classList.contains("mini") &&
     event.target.closest("[data-drag-region]") &&
     !event.target.closest(".win-btn, .gemini-btn")
   ) {
     sendToRust({ action: "toggle_maximize" });
   }
 });
+
+// Mini Player: jendela yang sama diperkecil (audio tetap jalan), opsional selalu di atas
+const PIN_KEY = "resonance:mini_pinned";
+const btnMini = document.getElementById("btn-mini");
+const btnPin = document.getElementById("btn-pin");
+
+function isPinned() {
+  return localStorage.getItem(PIN_KEY) !== "0";
+}
+
+function syncMiniButtons() {
+  const mini = document.body.classList.contains("mini");
+  const pinned = isPinned();
+  btnMini?.setAttribute("title", mini ? "Kembali ke tampilan penuh" : "Mini Player");
+  btnPin?.classList.toggle("active", pinned);
+  btnPin?.setAttribute("title", pinned ? "Selalu di atas: aktif" : "Selalu di atas: mati");
+}
+
+function setMiniMode(enabled) {
+  document.body.classList.toggle("mini", enabled);
+  document.documentElement.classList.toggle("mini", enabled);
+  // Di mode mini seluruh kartu bisa dipakai untuk menggeser jendela
+  document.querySelector(".player-bar")?.toggleAttribute("data-drag-region", enabled);
+  syncMiniButtons();
+  sendToRust({ action: "set_mini_player", enabled, pinned: isPinned() });
+}
+
+btnMini?.addEventListener("click", () => {
+  btnMini.blur();
+  setMiniMode(!document.body.classList.contains("mini"));
+});
+
+btnPin?.addEventListener("click", () => {
+  btnPin.blur();
+  const next = !isPinned();
+  localStorage.setItem(PIN_KEY, next ? "1" : "0");
+  syncMiniButtons();
+  sendToRust({ action: "set_always_on_top", pinned: next });
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.body.classList.contains("mini")) {
+    setMiniMode(false);
+  }
+});
+
+syncMiniButtons();
 
 document.getElementById("btn-min")?.addEventListener("click", () => {
   sendToRust({ action: "minimize" });

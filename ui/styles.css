@@ -1577,6 +1577,132 @@ input {
   color: var(--accent);
 }
 
+/* ===== Mini Player ===== */
+html.mini,
+body.mini {
+  background: var(--surface) !important;
+}
+
+body.mini .app-shell,
+body.mini .page,
+body.mini .main-area {
+  background: var(--surface);
+}
+
+.win-btn .icon-exit,
+.win-btn .icon-unpinned,
+.win-btn.pin {
+  display: none;
+}
+
+.win-btn.pin.active {
+  color: var(--accent);
+}
+
+.win-btn.pin.active .icon-pinned {
+  display: block;
+}
+
+.win-btn.pin:not(.active) .icon-unpinned {
+  display: block;
+}
+
+.win-btn.pin.active .icon-unpinned,
+.win-btn.pin:not(.active) .icon-pinned {
+  display: none;
+}
+
+body.mini .win-btn.pin {
+  display: flex;
+}
+
+body.mini .win-btn .icon-exit {
+  display: block;
+}
+
+body.mini .win-btn .icon-enter,
+body.mini .sidebar,
+body.mini .content,
+body.mini .gemini-btn,
+body.mini #btn-max,
+body.mini #btn-min {
+  display: none;
+}
+
+/* Mini player tanpa frame: jendela transparan, hanya kartu yang terlihat.
+   Kontrol jendela jadi ikon kecil di sudut kanan atas kartu. */
+body.mini .titlebar {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  height: 22px;
+  z-index: 20;
+}
+
+body.mini .win-btn {
+  width: 26px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+body.mini .win-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+body.mini .player-dock,
+body.mini .player-dock[hidden] {
+  display: flex;
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+body.mini .player-bar {
+  max-width: none;
+  height: 100%;
+  padding: 30px 14px 12px;
+  border-radius: 0;
+  border: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "left buttons"
+    "progress volume";
+  row-gap: 8px;
+  box-shadow: none;
+}
+
+body.mini .player-right {
+  grid-area: volume;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+body.mini .player-slider.volume {
+  width: 64px;
+}
+
+body.mini .player-center {
+  display: contents;
+}
+
+body.mini .player-left {
+  grid-area: left;
+}
+
+body.mini .player-buttons {
+  grid-area: buttons;
+}
+
+body.mini .player-progress {
+  grid-area: progress;
+  max-width: none;
+}
+
 .row-title {
   font-size: 13px;
   font-weight: 600;
