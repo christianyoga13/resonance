@@ -8,9 +8,9 @@ mod ytmusic;
 use std::borrow::Cow;
 
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalPosition, LogicalSize},
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
     window::{Icon, WindowBuilder},
 };
 use wry::{
@@ -231,6 +231,36 @@ fn extract_and_save_login_cookies(lwv: &wry::WebView) -> bool {
     true
 }
 
+/// Menghitung ukuran & posisi awal jendela secara responsif terhadap resolusi & DPI monitor utama:
+/// ~78% lebar & ~80% tinggi layar logis (dibatasi 960x640 s/d 1440x900) lalu diposisikan di tengah.
+fn compute_initial_window_geometry<T>(
+    event_loop: &EventLoop<T>,
+) -> (LogicalSize<f64>, Option<LogicalPosition<f64>>) {
+    let Some(monitor) = event_loop
+        .primary_monitor()
+        .or_else(|| event_loop.available_monitors().next())
+    else {
+        return (LogicalSize::new(1180.0, 740.0), None);
+    };
+
+    let scale = monitor.scale_factor().max(1.0);
+    let mon_size = monitor.size();
+    let mon_pos = monitor.position();
+
+    let desktop_w = (mon_size.width as f64) / scale;
+    let desktop_h = (mon_size.height as f64) / scale;
+
+    let width = (desktop_w * 0.78).clamp(960.0, 1440.0).min(desktop_w - 32.0).max(820.0);
+    let height = (desktop_h * 0.80).clamp(640.0, 900.0).min(desktop_h - 64.0).max(540.0);
+
+    let origin_x = (mon_pos.x as f64) / scale;
+    let origin_y = (mon_pos.y as f64) / scale;
+    let x = origin_x + ((desktop_w - width) / 2.0).max(0.0);
+    let y = origin_y + ((desktop_h - height) / 2.0).max(0.0);
+
+    (LogicalSize::new(width, height), Some(LogicalPosition::new(x, y)))
+}
+
 fn main() -> wry::Result<()> {
     // Muat variabel dari `.env` jika ada (mis. untuk persiapan GEMINI_API_KEY nanti)
     let _ = dotenvy::dotenv();
@@ -245,11 +275,17 @@ fn main() -> wry::Result<()> {
     #[cfg(debug_assertions)]
     spawn_ui_watcher(proxy.clone());
 
-    let window = WindowBuilder::new()
+    let (initial_size, initial_pos) = compute_initial_window_geometry(&event_loop);
+    let mut win_builder = WindowBuilder::new()
         .with_title("Resonance")
         .with_window_icon(load_window_icon())
-        .with_inner_size(LogicalSize::new(960.0, 640.0))
-        .with_decorations(false)
+        .with_inner_size(initial_size)
+        .with_min_inner_size(LogicalSize::new(820.0, 540.0))
+        .with_decorations(false);
+    if let Some(pos) = initial_pos {
+        win_builder = win_builder.with_position(pos);
+    }
+    let window = win_builder
         .build(&event_loop)
         .expect("gagal membuat window");
 
