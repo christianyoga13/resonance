@@ -1,5 +1,12 @@
 // Player Bar bawah + pemutaran audio lewat proxy Rust `/stream/<track_id>`
+// - Tersembunyi jika user belum pernah memutar lagu sama sekali.
+// - Menyimpan lagu & posisi terakhir ke localStorage agar saat app dibuka ulang
+//   bekas pemutaran terakhir tetap tampil dan langsung bisa di-play.
 (function () {
+  const STORAGE_KEY = "resonance:last_playback";
+
+  const mainArea = document.querySelector(".main-area");
+  const playerDock = document.getElementById("player-dock");
   const audio = document.getElementById("audio-player");
   const coverBox = document.getElementById("player-cover");
   const titleEl = document.getElementById("player-title");
@@ -18,7 +25,43 @@
   let currentTrack = null;
   let isSeeking = false;
   let lastVolume = 0.8;
+  let loadedTrackId = null;
+  let pendingSeekTime = 0;
+  let lastSaveMs = 0;
   const prefetchedIds = new Set();
+
+  function showPlayerBar() {
+    if (playerDock && playerDock.hidden) {
+      playerDock.hidden = false;
+    }
+    mainArea?.classList.add("has-player");
+  }
+
+  function savePlaybackState(force) {
+    if (!currentTrack) return;
+    const now = Date.now();
+    if (!force && now - lastSaveMs < 2000) return;
+    lastSaveMs = now;
+
+    const position =
+      loadedTrackId === currentTrack.id && Number.isFinite(audio.currentTime)
+        ? audio.currentTime
+        : pendingSeekTime;
+
+    const payload = {
+      track: currentTrack,
+      queue: queue.slice(0, 30),
+      currentIndex: Math.max(0, Math.min(currentIndex, 29)),
+      position,
+      volume: audio ? audio.volume : lastVolume,
+    };
+
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) {
+      // Abaikan jika storage tidak tersedia
+    }
+  }
 
   function prefetchTrack(trackId) {
     if (!trackId || prefetchedIds.has(trackId)) return;
@@ -53,6 +96,7 @@
 
   function updateNowPlayingUI(track) {
     if (!track) return;
+    showPlayerBar();
     titleEl.textContent = track.title || "Untitled";
     artistEl.textContent = track.artist || "Unknown Artist";
     durationEl.textContent = track.duration_label || formatTime(track.duration);
@@ -68,20 +112,21 @@
     highlightActiveTrack();
   }
 
-  function playTrackFromQueue(index) {
-    if (index < 0 || index >= queue.length) return;
-    currentIndex = index;
-    currentTrack = queue[index];
-    updateNowPlayingUI(currentTrack);
+  function startAudioForCurrentTrack(resumeAtSeconds) {
+    if (!currentTrack) return;
+    pendingSeekTime = Number.isFinite(resumeAtSeconds) && resumeAtSeconds > 0 ? resumeAtSeconds : 0;
+    loadedTrackId = currentTrack.id;
 
     artistEl.textContent = "Memuat audio...";
-    currentTimeEl.textContent = "0:00";
-    seekBar.value = 0;
+    if (pendingSeekTime === 0) {
+      currentTimeEl.textContent = "0:00";
+      seekBar.value = 0;
+    }
 
     audio.src = `stream/${encodeURIComponent(currentTrack.id)}`;
     audio.play().catch((err) => {
       console.error("Gagal memutar audio:", err);
-      artistEl.textContent = "Gagal memutar lagu (coba lagu lain atau pasang cookies.txt)";
+      artistEl.textContent = "Gagal memutar lagu (coba lagu lain atau login)";
       setButtonIcon(playBtn, "play");
     });
 
@@ -90,6 +135,16 @@
       const nextTrack = queue[(currentIndex + 1) % queue.length];
       prefetchTrack(nextTrack?.id);
     }
+
+    savePlaybackState(true);
+  }
+
+  function playTrackFromQueue(index) {
+    if (index < 0 || index >= queue.length) return;
+    currentIndex = index;
+    currentTrack = queue[index];
+    updateNowPlayingUI(currentTrack);
+    startAudioForCurrentTrack(0);
   }
 
   // API global agar halaman mana pun bisa memanggil pemutar lagu
@@ -117,7 +172,7 @@
 
   window.highlightActiveTrack = highlightActiveTrack;
 
-  // Event delegation: klik kartu lagu atau baris lagu di Home / Discover
+  // Event delegation: klik kartu lagu atau baris lagu di Home / Discover / Playlist / AI Playlist
   document.addEventListener("click", (event) => {
     const cardOrRow = event.target.closest(".song-card[data-track-id], .track-row[data-track-id]");
     if (!cardOrRow) return;
@@ -125,12 +180,11 @@
   });
 
   playBtn?.addEventListener("click", () => {
-    if (!currentTrack) {
-      const tracks = window.__appState?.tracks || [];
-      if (tracks.length > 0) {
-        queue = tracks;
-        playTrackFromQueue(0);
-      }
+    if (!currentTrack) return;
+
+    // Jika ini lagu terakhir yang dipulihkan dari sesi sebelumnya (belum di-load ke <audio>)
+    if (loadedTrackId !== currentTrack.id || !audio.src) {
+      startAudioForCurrentTrack(pendingSeekTime);
       return;
     }
 
@@ -143,8 +197,9 @@
 
   prevBtn?.addEventListener("click", () => {
     if (queue.length === 0) return;
-    if (audio.currentTime > 3) {
+    if (loadedTrackId === currentTrack?.id && audio.currentTime > 3) {
       audio.currentTime = 0;
+      savePlaybackState(true);
       return;
     }
     const prevIdx = (currentIndex - 1 + queue.length) % queue.length;
@@ -157,6 +212,13 @@
     playTrackFromQueue(nextIdx);
   });
 
+  audio?.addEventListener("loadedmetadata", () => {
+    if (pendingSeekTime > 0 && Number.isFinite(audio.duration) && pendingSeekTime < audio.duration - 1) {
+      audio.currentTime = pendingSeekTime;
+    }
+    pendingSeekTime = 0;
+  });
+
   audio?.addEventListener("waiting", () => {
     if (currentTrack) artistEl.textContent = "Memuat audio...";
   });
@@ -165,9 +227,12 @@
     setButtonIcon(playBtn, "pause");
   });
   audio?.addEventListener("play", () => setButtonIcon(playBtn, "pause"));
-  audio?.addEventListener("pause", () => setButtonIcon(playBtn, "play"));
+  audio?.addEventListener("pause", () => {
+    setButtonIcon(playBtn, "play");
+    savePlaybackState(true);
+  });
   audio?.addEventListener("error", () => {
-    artistEl.textContent = "Gagal memuat audio (cek terminal atau cookies.txt)";
+    artistEl.textContent = "Gagal memuat audio (coba lagi atau login)";
     setButtonIcon(playBtn, "play");
   });
   audio?.addEventListener("ended", () => {
@@ -187,6 +252,7 @@
       durationEl.textContent = formatTime(total);
       seekBar.value = Math.min(100, (audio.currentTime / total) * 100);
     }
+    savePlaybackState(false);
   });
 
   seekBar?.addEventListener("input", () => {
@@ -204,7 +270,13 @@
       ? audio.duration
       : currentTrack?.duration || 0;
     if (total > 0) {
-      audio.currentTime = (Number(seekBar.value) / 100) * total;
+      const targetTime = (Number(seekBar.value) / 100) * total;
+      if (loadedTrackId === currentTrack?.id && audio.src) {
+        audio.currentTime = targetTime;
+      } else {
+        pendingSeekTime = targetTime;
+      }
+      savePlaybackState(true);
     }
     isSeeking = false;
   });
@@ -225,6 +297,7 @@
     audio.muted = vol === 0;
     if (vol > 0) lastVolume = vol;
     updateVolumeIcon();
+    savePlaybackState(false);
   });
 
   muteBtn?.addEventListener("click", () => {
@@ -238,5 +311,46 @@
       volumeBar.value = 0;
     }
     updateVolumeIcon();
+    savePlaybackState(true);
   });
+
+  window.addEventListener("beforeunload", () => savePlaybackState(true));
+
+  // Pulihkan bekas lagu terakhir saat app dibuka (kalau pernah memutar lagu sebelumnya).
+  // Jika belum pernah memutar apa-apa, player-dock tetap tersembunyi (`hidden`).
+  function restoreLastPlayback() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved?.track?.id) return;
+
+      currentTrack = saved.track;
+      queue = Array.isArray(saved.queue) && saved.queue.length > 0 ? saved.queue : [saved.track];
+      currentIndex = Number.isInteger(saved.currentIndex) ? saved.currentIndex : 0;
+      pendingSeekTime = Number.isFinite(saved.position) && saved.position > 0 ? saved.position : 0;
+
+      if (Number.isFinite(saved.volume)) {
+        lastVolume = Math.max(0, Math.min(1, saved.volume));
+        if (audio) audio.volume = lastVolume;
+        if (volumeBar) volumeBar.value = Math.round(lastVolume * 100);
+        updateVolumeIcon();
+      }
+
+      updateNowPlayingUI(currentTrack);
+
+      const total = currentTrack.duration || 0;
+      currentTimeEl.textContent = formatTime(pendingSeekTime);
+      if (total > 0) {
+        seekBar.value = Math.min(100, (pendingSeekTime / total) * 100);
+      }
+
+      // Hangatkan URL stream di background agar saat tombol Play diklik langsung jalan!
+      setTimeout(() => prefetchTrack(currentTrack.id), 300);
+    } catch (_) {
+      // Abaikan jika data storage rusak
+    }
+  }
+
+  restoreLastPlayback();
 })();
