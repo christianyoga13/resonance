@@ -348,7 +348,9 @@
               ? state.playlist_tracks || []
               : window.currentPage === "AI Playlist"
                 ? state.active_ai_playlist?.tracks || []
-                : state.tracks || [];
+                : window.currentPage === "Podcasts"
+                  ? state.podcasts || []
+                  : state.tracks || [];
 
     let idx = list.findIndex((t) => t.id === trackId);
     if (idx === -1 && Array.isArray(state.home_sections)) {

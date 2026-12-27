@@ -13,6 +13,7 @@ pub enum IpcCommand {
     LoadMoodGenres,
     LoadMoodCategory { params: String, title: String },
     ClearMoodCategory,
+    LoadPodcasts { query: Option<String> },
     GenerateAiPlaylist { prompt: String, count: usize },
     OpenAiPlaylist { id: String },
     DeleteAiPlaylist { id: String },
@@ -37,6 +38,7 @@ pub enum IpcOutcome {
     FetchMoodGenres,
     FetchMoodCategory { params: String, title: String },
     ClearMoodCategory,
+    FetchPodcasts(Option<String>),
     GenerateAiPlaylist { prompt: String, count: usize },
     OpenAiPlaylist(String),
     DeleteAiPlaylist(String),
@@ -67,6 +69,7 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
             Ok(IpcOutcome::FetchMoodCategory { params, title })
         }
         IpcCommand::ClearMoodCategory => Ok(IpcOutcome::ClearMoodCategory),
+        IpcCommand::LoadPodcasts { query } => Ok(IpcOutcome::FetchPodcasts(query)),
         IpcCommand::GenerateAiPlaylist { prompt, count } => {
             Ok(IpcOutcome::GenerateAiPlaylist { prompt, count })
         }

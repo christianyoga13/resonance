@@ -28,6 +28,7 @@ pub struct AppState {
     pub is_loading_tracks: bool,
     pub tracks_error: Option<String>,
     pub new_releases: Vec<TrackItem>,
+    pub release_sections: Vec<HomeSection>,
     pub is_loading_releases: bool,
     pub releases_error: Option<String>,
     pub search_query: String,
@@ -42,6 +43,9 @@ pub struct AppState {
     pub category_playlists: Vec<PlaylistItem>,
     pub is_loading_category: bool,
     pub category_error: Option<String>,
+    pub podcasts: Vec<TrackItem>,
+    pub is_loading_podcasts: bool,
+    pub podcasts_error: Option<String>,
 }
 
 impl Default for AppState {
@@ -68,6 +72,7 @@ impl Default for AppState {
             is_loading_tracks: false,
             tracks_error: None,
             new_releases: Vec::new(),
+            release_sections: Vec::new(),
             is_loading_releases: false,
             releases_error: None,
             search_query: String::new(),
@@ -82,6 +87,9 @@ impl Default for AppState {
             category_playlists: Vec::new(),
             is_loading_category: false,
             category_error: None,
+            podcasts: Vec::new(),
+            is_loading_podcasts: false,
+            podcasts_error: None,
         }
     }
 }
@@ -157,8 +165,9 @@ impl AppState {
         self.releases_error = None;
     }
 
-    pub fn set_releases_loaded(&mut self, releases: Vec<TrackItem>) {
+    pub fn set_releases_loaded(&mut self, releases: Vec<TrackItem>, sections: Vec<HomeSection>) {
         self.new_releases = releases;
+        self.release_sections = sections;
         self.is_loading_releases = false;
         self.releases_error = None;
     }
@@ -235,6 +244,22 @@ impl AppState {
         self.category_error = None;
     }
 
+    pub fn set_podcasts_loading(&mut self) {
+        self.is_loading_podcasts = true;
+        self.podcasts_error = None;
+    }
+
+    pub fn set_podcasts_loaded(&mut self, episodes: Vec<TrackItem>) {
+        self.podcasts = episodes;
+        self.is_loading_podcasts = false;
+        self.podcasts_error = None;
+    }
+
+    pub fn set_podcasts_error(&mut self, err: String) {
+        self.is_loading_podcasts = false;
+        self.podcasts_error = Some(err);
+    }
+
     pub fn restore_cache(&mut self, cache: CachedSnapshot) {
         if let Some(profile) = cache.profile
             && self.has_cookies
@@ -250,6 +275,7 @@ impl AppState {
         self.home_mixes = cache.home_mixes;
         self.home_sections = cache.home_sections;
         self.new_releases = cache.new_releases;
+        self.release_sections = cache.release_sections;
         self.mood_genres = cache.mood_genres;
     }
 
@@ -270,6 +296,7 @@ impl AppState {
             home_mixes: self.home_mixes.clone(),
             home_sections: self.home_sections.clone(),
             new_releases: self.new_releases.clone(),
+            release_sections: self.release_sections.clone(),
             mood_genres: self.mood_genres.clone(),
         }
     }

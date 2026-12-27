@@ -45,6 +45,7 @@ static DOWNLOAD_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLo
 static UNPLAYABLE_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
 static PLAYLIST_CACHE: OnceLock<Mutex<HashMap<String, Vec<TrackItem>>>> = OnceLock::new();
 static MOOD_CATEGORY_CACHE: OnceLock<Mutex<HashMap<String, Vec<PlaylistItem>>>> = OnceLock::new();
+static PODCAST_CACHE: OnceLock<Mutex<Option<Vec<TrackItem>>>> = OnceLock::new();
 static PREFETCH_TX: OnceLock<Mutex<mpsc::Sender<String>>> = OnceLock::new();
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
@@ -54,6 +55,10 @@ fn playlist_cache() -> &'static Mutex<HashMap<String, Vec<TrackItem>>> {
 
 fn mood_category_cache() -> &'static Mutex<HashMap<String, Vec<PlaylistItem>>> {
     MOOD_CATEGORY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn podcast_cache() -> &'static Mutex<Option<Vec<TrackItem>>> {
+    PODCAST_CACHE.get_or_init(|| Mutex::new(None))
 }
 
 fn prefetch_sender() -> mpsc::Sender<String> {
@@ -269,6 +274,13 @@ pub struct HomeData {
     pub sections: Vec<HomeSection>,
 }
 
+/// Data lengkap untuk halaman New Releases (section album/single + daftar Top New Hits).
+#[derive(Debug, Clone)]
+pub struct NewReleasesData {
+    pub tracks: Vec<TrackItem>,
+    pub sections: Vec<HomeSection>,
+}
+
 /// Snapshot cache lokal (`%APPDATA%\Resonance\state_cache.json`) agar saat app dibuka
 /// semua data langsung tampil instan (`0ms`) sambil di-refresh di background.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -281,6 +293,8 @@ pub struct CachedSnapshot {
     #[serde(default)]
     pub home_sections: Vec<HomeSection>,
     pub new_releases: Vec<TrackItem>,
+    #[serde(default)]
+    pub release_sections: Vec<HomeSection>,
     #[serde(default)]
     pub mood_genres: Vec<MoodGenreSection>,
 }
@@ -584,37 +598,102 @@ pub fn fetch_home_data() -> Result<HomeData, String> {
     })
 }
 
-/// Mengambil daftar rilis terbaru untuk halaman **New Releases** (`FEmusic_explore` / search).
-pub fn fetch_new_releases() -> Result<Vec<TrackItem>, String> {
+/// Mengambil data untuk halaman **New Releases** dari endpoint resmi YouTube Music:
+/// - `New Albums & Singles` (`FEmusic_new_releases`)
+/// - `New Albums` & `New Singles` (`FEmusic_new_releases_albums`, dipisah berdasarkan label Album/EP vs Single)
+/// - `Top New Hits` (lagu baru dari `FEmusic_new_releases` + `FEmusic_explore` + durasi)
+pub fn fetch_new_releases() -> Result<NewReleasesData, String> {
     let client = build_http_client(15)?;
     let mut tracks = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen_tracks = HashSet::new();
+    let mut albums_and_singles = Vec::new();
+    let mut seen_featured = HashSet::new();
 
-    if let Ok(explore_json) =
-        innertube_post(&client, "browse", json!({ "browseId": "FEmusic_explore" }))
+    if let Ok(nr_json) =
+        innertube_post(&client, "browse", json!({ "browseId": "FEmusic_new_releases" }))
     {
-        collect_tracks(&explore_json, &mut tracks, &mut seen, 20);
+        collect_playlists(&nr_json, &mut albums_and_singles, &mut seen_featured, 18);
+        collect_tracks(&nr_json, &mut tracks, &mut seen_tracks, 20);
     }
 
-    if tracks.len() < 8 {
-        let search_json = innertube_post(
+    let mut all_releases = Vec::new();
+    let mut seen_all = HashSet::new();
+    if let Ok(albums_json) = innertube_post(
+        &client,
+        "browse",
+        json!({ "browseId": "FEmusic_new_releases_albums" }),
+    ) {
+        collect_playlists(&albums_json, &mut all_releases, &mut seen_all, 60);
+    }
+
+    let mut new_albums = Vec::new();
+    let mut new_singles = Vec::new();
+    for item in all_releases {
+        let lower = item.subtitle.to_ascii_lowercase();
+        if lower.starts_with("single") {
+            if new_singles.len() < 18 {
+                new_singles.push(item);
+            }
+        } else if lower.starts_with("album") || lower.starts_with("ep") {
+            if new_albums.len() < 18 {
+                new_albums.push(item);
+            }
+        }
+    }
+
+    if tracks.len() < 12
+        && let Ok(explore_json) =
+            innertube_post(&client, "browse", json!({ "browseId": "FEmusic_explore" }))
+    {
+        collect_tracks(&explore_json, &mut tracks, &mut seen_tracks, 20);
+    }
+
+    if tracks.len() < 8
+        && let Ok(search_json) = innertube_post(
             &client,
             "search",
             json!({
                 "query": "new songs 2026",
                 "params": SONGS_FILTER_PARAM
             }),
-        )?;
-        collect_tracks(&search_json, &mut tracks, &mut seen, 20);
+        )
+    {
+        collect_tracks(&search_json, &mut tracks, &mut seen_tracks, 20);
     }
 
     fill_missing_durations(client, &mut [&mut tracks]);
 
-    if tracks.is_empty() {
+    let mut sections = Vec::new();
+    if !albums_and_singles.is_empty() {
+        sections.push(HomeSection {
+            title: String::from("New Albums & Singles"),
+            subtitle: String::new(),
+            tracks: Vec::new(),
+            playlists: albums_and_singles,
+        });
+    }
+    if !new_albums.is_empty() {
+        sections.push(HomeSection {
+            title: String::from("New Albums"),
+            subtitle: String::new(),
+            tracks: Vec::new(),
+            playlists: new_albums,
+        });
+    }
+    if !new_singles.is_empty() {
+        sections.push(HomeSection {
+            title: String::from("New Singles"),
+            subtitle: String::new(),
+            tracks: Vec::new(),
+            playlists: new_singles,
+        });
+    }
+
+    if tracks.is_empty() && sections.is_empty() {
         return Err("Tidak ada rilis baru yang ditemukan dari YouTube Music".to_string());
     }
 
-    Ok(tracks)
+    Ok(NewReleasesData { tracks, sections })
 }
 
 /// Mengambil daftar kategori **Moods & moments** dan **Genres** resmi dari YouTube Music
@@ -733,6 +812,65 @@ fn fill_missing_durations(client: &Client, groups: &mut [&mut Vec<TrackItem>]) {
             }
         }
     }
+}
+
+/// Mengambil daftar episode **Podcasts** dari YouTube Music (library pribadi jika login + pencarian populer).
+pub fn fetch_podcasts(query_override: Option<&str>) -> Result<Vec<TrackItem>, String> {
+    let custom_q = query_override.map(str::trim).filter(|s| !s.is_empty());
+
+    if custom_q.is_none()
+        && let Ok(cache) = podcast_cache().lock()
+        && let Some(cached) = cache.as_ref()
+    {
+        return Ok(cached.clone());
+    }
+
+    let client = build_http_client(15)?;
+    let mut episodes = Vec::new();
+    let mut seen = HashSet::new();
+
+    if custom_q.is_none()
+        && load_innertube_auth().is_some()
+        && let Ok(lib_json) = innertube_post(
+            &client,
+            "browse",
+            json!({ "browseId": "FEmusic_library_non_music_audio_list" }),
+        )
+    {
+        collect_podcast_episodes(&lib_json, &mut episodes, &mut seen, 20);
+    }
+
+    let search_q = custom_q.unwrap_or("podcast episode");
+    if episodes.len() < 12
+        && let Ok(search_json) = innertube_post(
+            &client,
+            "search",
+            json!({
+                "query": search_q,
+                "params": "EgWKAQJQAWoSEAUQCRADEAQQCBMQERAOEBMQEg=="
+            }),
+        )
+    {
+        collect_podcast_episodes(&search_json, &mut episodes, &mut seen, 24);
+    }
+
+    if episodes.is_empty()
+        && let Ok(fallback_json) =
+            innertube_post(&client, "search", json!({ "query": format!("{search_q} podcast") }))
+    {
+        collect_podcast_episodes(&fallback_json, &mut episodes, &mut seen, 24);
+    }
+
+    fill_missing_durations(client, &mut [&mut episodes]);
+
+    if custom_q.is_none()
+        && !episodes.is_empty()
+        && let Ok(mut cache) = podcast_cache().lock()
+    {
+        *cache = Some(episodes.clone());
+    }
+
+    Ok(episodes)
 }
 
 /// Mencari lagu di YouTube Music (`POST /youtubei/v1/search`).
@@ -1348,6 +1486,142 @@ fn collect_tracks(value: &Value, out: &mut Vec<TrackItem>, seen: &mut HashSet<St
         }
         _ => {}
     }
+}
+
+fn collect_podcast_episodes(
+    value: &Value,
+    out: &mut Vec<TrackItem>,
+    seen: &mut HashSet<String>,
+    max: usize,
+) {
+    if out.len() >= max {
+        return;
+    }
+
+    match value {
+        Value::Object(map) => {
+            if let Some(renderer) = map.get("musicResponsiveListItemRenderer")
+                && let Some(ep) = parse_podcast_item(renderer)
+                && seen.insert(ep.id.clone())
+            {
+                out.push(ep);
+                if out.len() >= max {
+                    return;
+                }
+            }
+            if let Some(renderer) = map.get("musicMultiRowListItemRenderer")
+                && let Some(ep) = parse_multi_row_podcast(renderer)
+                && seen.insert(ep.id.clone())
+            {
+                out.push(ep);
+                if out.len() >= max {
+                    return;
+                }
+            }
+            for child in map.values() {
+                collect_podcast_episodes(child, out, seen, max);
+                if out.len() >= max {
+                    return;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_podcast_episodes(child, out, seen, max);
+                if out.len() >= max {
+                    return;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_podcast_item(item: &Value) -> Option<TrackItem> {
+    let video_id = item
+        .pointer("/playlistItemData/videoId")
+        .or_else(|| {
+            item.pointer(
+                "/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId",
+            )
+        })
+        .or_else(|| {
+            item.pointer(
+                "/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint/videoId",
+            )
+        })
+        .and_then(Value::as_str)?;
+
+    let title = join_runs(
+        item.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+    );
+    if title.is_empty() {
+        return None;
+    }
+
+    let subtitle_parts = split_runs_by_bullet(
+        item.pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+    );
+    let (artist, album, duration_str) = extract_meta_parts(&subtitle_parts);
+    let duration = parse_duration_secs(&duration_str);
+    let duration_label = if duration_str.is_empty() {
+        String::from("—")
+    } else {
+        duration_str
+    };
+
+    let mut cover_url = extract_best_thumbnail(item);
+    if cover_url.is_empty() {
+        cover_url = format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg");
+    }
+
+    Some(TrackItem {
+        id: video_id.to_string(),
+        title,
+        artist,
+        album: if album == "Single" { String::from("Podcast") } else { album },
+        duration,
+        duration_label,
+        cover_url,
+    })
+}
+
+fn parse_multi_row_podcast(item: &Value) -> Option<TrackItem> {
+    let video_id = item
+        .pointer("/onTap/watchEndpoint/videoId")
+        .or_else(|| {
+            item.pointer(
+                "/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId",
+            )
+        })
+        .and_then(Value::as_str)?;
+
+    let title = join_runs(item.pointer("/title/runs"));
+    if title.is_empty() {
+        return None;
+    }
+
+    let subtitle = join_runs(item.pointer("/subtitle/runs"));
+    let artist = if subtitle.is_empty() {
+        String::from("Podcast")
+    } else {
+        subtitle
+    };
+
+    let mut cover_url = extract_best_thumbnail(item);
+    if cover_url.is_empty() {
+        cover_url = format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg");
+    }
+
+    Some(TrackItem {
+        id: video_id.to_string(),
+        title,
+        artist,
+        album: String::from("Podcast"),
+        duration: 0.0,
+        duration_label: String::from("—"),
+        cover_url,
+    })
 }
 
 fn parse_responsive_item(item: &Value) -> Option<TrackItem> {

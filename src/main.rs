@@ -22,7 +22,9 @@ use crate::{
     ai::AiPlaylist,
     ipc::IpcOutcome,
     state::AppState,
-    ytmusic::{AccountData, HomeData, MoodGenreSection, PlaylistItem, TrackItem},
+    ytmusic::{
+        AccountData, HomeData, MoodGenreSection, NewReleasesData, PlaylistItem, TrackItem,
+    },
 };
 
 #[derive(Debug)]
@@ -32,10 +34,11 @@ enum UserEvent {
     PlaylistLoaded(Result<Vec<TrackItem>, String>),
     AiPlaylistGenerated(Result<AiPlaylist, String>),
     TracksLoaded(Result<HomeData, String>),
-    NewReleasesLoaded(Result<Vec<TrackItem>, String>),
+    NewReleasesLoaded(Result<NewReleasesData, String>),
     SearchLoaded(Result<Vec<TrackItem>, String>),
     MoodGenresLoaded(Result<Vec<MoodGenreSection>, String>),
     MoodCategoryLoaded(Result<Vec<PlaylistItem>, String>),
+    PodcastsLoaded(Result<Vec<TrackItem>, String>),
     CheckLoginCookies,
     #[cfg(debug_assertions)]
     ReloadUi,
@@ -82,6 +85,10 @@ fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
         ),
         "/pages/settings.js" => (
             "ui/pages/settings.js",
+            "application/javascript; charset=utf-8",
+        ),
+        "/pages/library.js" => (
+            "ui/pages/library.js",
             "application/javascript; charset=utf-8",
         ),
         "/resonance.png" => ("ui/resonance.png", "image/png"),
@@ -149,6 +156,11 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
             "application/javascript; charset=utf-8",
             include_bytes!("../ui/pages/settings.js"),
         ),
+        "/pages/library.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/library.js"),
+        ),
         "/resonance.png" => (200, "image/png", include_bytes!("../ui/resonance.png")),
         _ => (404, "text/plain; charset=utf-8", b"Not Found"),
     };
@@ -164,7 +176,7 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
 fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use std::time::{Duration, SystemTime};
 
-    const WATCHED_FILES: [&str; 9] = [
+    const WATCHED_FILES: [&str; 10] = [
         "ui/index.html",
         "ui/styles.css",
         "ui/app.js",
@@ -174,6 +186,7 @@ fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
         "ui/pages/new-releases.js",
         "ui/pages/ai-playlist.js",
         "ui/pages/settings.js",
+        "ui/pages/library.js",
     ];
 
     fn snapshot_mtimes() -> Vec<Option<SystemTime>> {
@@ -539,8 +552,8 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::NewReleasesLoaded(result)) => {
                 match result {
-                    Ok(releases) => {
-                        app_state.set_releases_loaded(releases);
+                    Ok(data) => {
+                        app_state.set_releases_loaded(data.tracks, data.sections);
                         ytmusic::save_state_cache(&app_state.to_cache_snapshot());
                     }
                     Err(err) => {
@@ -585,6 +598,18 @@ fn main() -> wry::Result<()> {
                     Err(err) => {
                         eprintln!("YouTube Music Mood Category error: {err}");
                         app_state.set_category_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::PodcastsLoaded(result)) => {
+                match result {
+                    Ok(episodes) => app_state.set_podcasts_loaded(episodes),
+                    Err(err) => {
+                        eprintln!("YouTube Music Podcasts error: {err}");
+                        app_state.set_podcasts_error(err);
                     }
                 }
                 if let Ok(script) = ipc::build_state_script(&app_state) {
@@ -689,6 +714,18 @@ fn main() -> wry::Result<()> {
                         if let Ok(script) = ipc::build_state_script(&app_state) {
                             let _ = webview.evaluate_script(&script);
                         }
+                    }
+                    Ok(IpcOutcome::FetchPodcasts(query)) => {
+                        app_state.set_podcasts_loading();
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = ytmusic::fetch_podcasts(query.as_deref());
+                            let _ = thread_proxy.send_event(UserEvent::PodcastsLoaded(res));
+                        });
                     }
                     Ok(IpcOutcome::GenerateAiPlaylist { prompt, count }) => {
                         if !app_state.is_generating_ai {
