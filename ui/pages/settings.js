@@ -51,70 +51,84 @@
       : `<i data-lucide="music"></i>`;
 
     // ===== MENU UTAMA SETTINGS =====
+    const tr = window.t || ((k) => k);
+    const curLang = window.getLanguage ? window.getLanguage() : "id";
+
     if (!activeSection) {
       const eqStatus = eq.enabled
-        ? eqPresets[eq.preset]?.name || "Custom"
-        : "Off";
-      const miniStatus = miniStyle === "cover" ? "Cover Art" : "Compact";
-      const accountStatus = state.has_cookies ? state.name || "Signed in" : "Guest";
+        ? eqPresets[eq.preset]?.name || tr("common.custom")
+        : tr("common.off");
+      const miniStatus =
+        miniStyle === "cover" ? tr("settings.mini_cover") : tr("settings.mini_compact");
+      const accountStatus = state.has_cookies
+        ? state.name || tr("account.signed_in")
+        : tr("account.guest");
       const updatePrefs = window.getUpdatePrefs
         ? window.getUpdatePrefs()
         : { autoCheck: true, includeBeta: false };
       const curVer = `v${state.app_version || "0.1.0"}`;
       const updateStatus = state.update_info?.update_available
-        ? `Update v${state.update_info.latest_version}`
+        ? tr("settings.update_badge_meta", { ver: state.update_info.latest_version })
         : updatePrefs.includeBeta
           ? `${curVer} • Beta`
           : curVer;
+      const langStatus = curLang === "en" ? "English" : "Bahasa Indonesia";
 
       const items = [
         {
           id: "sound",
           icon: "audio-lines",
-          title: "Sound & Equalizer",
-          desc: "Equalizer 10-band, sound profile, & soft-limiter otomatis.",
+          title: tr("settings.sound"),
+          desc: tr("settings.sound_desc"),
           meta: eqStatus,
         },
         {
           id: "playback",
           icon: "play-circle",
-          title: "Playback",
-          desc: "Autoplay, mode ulang, volume, & lanjutkan lagu terakhir.",
+          title: tr("settings.playback"),
+          desc: tr("settings.playback_desc"),
           meta: `${volume}%`,
         },
         {
           id: "mini",
           icon: "picture-in-picture-2",
-          title: "Mini Player",
-          desc: "Pilih tampilan Compact atau Cover Art Besar & always on top.",
+          title: tr("settings.mini"),
+          desc: tr("settings.mini_desc"),
           meta: miniStatus,
+        },
+        {
+          id: "language",
+          icon: "languages",
+          title: tr("settings.language"),
+          desc: tr("settings.language_desc"),
+          meta: langStatus,
         },
         {
           id: "storage",
           icon: "hard-drive",
-          title: "Storage & History",
-          desc: "Riwayat putar lokal, cache audio sementara, & sinkronisasi.",
-          meta: `${recentCount} riwayat`,
+          title: tr("settings.storage"),
+          desc: tr("settings.storage_desc"),
+          meta: tr("settings.history_meta", { count: recentCount }),
         },
         {
           id: "updates",
           icon: "download",
-          title: "Updates & Beta Channel",
-          desc: "Periksa pembaruan otomatis, pilih jalur Beta, & izin pasang update.",
+          title: tr("settings.updates"),
+          desc: tr("settings.updates_desc"),
           meta: updateStatus,
         },
         {
           id: "account",
           icon: "user",
-          title: "Account & About",
-          desc: "Akun YouTube Music, status login, & informasi aplikasi.",
+          title: tr("settings.account"),
+          desc: tr("settings.account_desc"),
           meta: accountStatus,
         },
       ];
 
       container.innerHTML = `
         <div class="home-header">
-          <h1 class="title-page">Settings</h1>
+          <h1 class="title-page">${escapeHtml(tr("settings.title"))}</h1>
         </div>
         <div class="settings-menu-list">
           ${items
@@ -147,22 +161,65 @@
     }
 
     const sectionTitles = {
-      sound: "Sound",
-      playback: "Playback",
-      mini: "Mini Player",
-      storage: "Storage & History",
-      updates: "Updates",
-      account: "Account & About",
+      sound: tr("settings.sound_short"),
+      playback: tr("settings.playback"),
+      mini: tr("settings.mini"),
+      language: tr("settings.language"),
+      storage: tr("settings.storage"),
+      updates: tr("settings.updates_short"),
+      account: tr("settings.account"),
     };
 
     const subHeaderHtml = `
       <div class="settings-sub-header">
-        <button type="button" class="settings-back-btn" id="settings-back-btn" title="Kembali ke Settings">
+        <button type="button" class="settings-back-btn" id="settings-back-btn" title="${escapeHtml(tr("settings.back"))}">
           <i data-lucide="chevron-left"></i>
         </button>
-        <h1 class="title-page" style="margin:0;">${escapeHtml(sectionTitles[activeSection] || "Settings")}</h1>
+        <h1 class="title-page" style="margin:0;">${escapeHtml(sectionTitles[activeSection] || tr("settings.title"))}</h1>
       </div>
     `;
+
+    // ===== SUB-HALAMAN: LANGUAGE =====
+    if (activeSection === "language") {
+      container.innerHTML = `
+        ${subHeaderHtml}
+        <div class="settings-sub-body">
+          <section class="settings-card">
+            <h2 class="settings-card-title">${escapeHtml(tr("settings.lang_label"))}</h2>
+            <div class="lang-picker" role="radiogroup" aria-label="${escapeHtml(tr("settings.language"))}">
+              <button type="button" class="lang-option ${curLang === "id" ? "selected" : ""}" data-lang="id" role="radio" aria-checked="${curLang === "id"}">
+                <span class="mini-radio" aria-hidden="true"></span>
+                <div class="mini-style-text">
+                  <span class="mini-style-name">${escapeHtml(tr("settings.lang_id"))}</span>
+                  <span class="mini-style-hint">${escapeHtml(tr("settings.lang_id_hint"))}</span>
+                </div>
+              </button>
+              <button type="button" class="lang-option ${curLang === "en" ? "selected" : ""}" data-lang="en" role="radio" aria-checked="${curLang === "en"}">
+                <span class="mini-radio" aria-hidden="true"></span>
+                <div class="mini-style-text">
+                  <span class="mini-style-name">${escapeHtml(tr("settings.lang_en"))}</span>
+                  <span class="mini-style-hint">${escapeHtml(tr("settings.lang_en_hint"))}</span>
+                </div>
+              </button>
+            </div>
+          </section>
+        </div>
+      `;
+
+      document.getElementById("settings-back-btn")?.addEventListener("click", () => {
+        activeSection = null;
+        window.renderSettingsPage(container, window.__appState || state);
+      });
+
+      container.querySelectorAll(".lang-option[data-lang]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          window.setLanguage?.(btn.dataset.lang);
+        });
+      });
+
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
 
     // ===== SUB-HALAMAN: PLAYBACK =====
     if (activeSection === "playback") {
@@ -172,8 +229,8 @@
           <section class="settings-card">
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Autoplay next track</div>
-                <div class="settings-desc">Otomatis lanjut ke lagu berikutnya di antrean saat lagu selesai.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.autoplay"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.autoplay_desc"))}</div>
               </div>
               <label class="settings-switch">
                 <input type="checkbox" id="set-autoplay" ${settings.autoplay ? "checked" : ""} />
@@ -183,20 +240,20 @@
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Repeat mode</div>
-                <div class="settings-desc">Atur pengulangan saat akhir antrean tercapai.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.repeat_mode"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.repeat_mode_desc"))}</div>
               </div>
               <select id="set-repeat" class="settings-select">
-                <option value="off" ${settings.repeat === "off" ? "selected" : ""}>Off</option>
-                <option value="all" ${settings.repeat === "all" ? "selected" : ""}>Repeat All</option>
-                <option value="one" ${settings.repeat === "one" ? "selected" : ""}>Repeat One</option>
+                <option value="off" ${settings.repeat === "off" ? "selected" : ""}>${escapeHtml(tr("settings.repeat_opt_off"))}</option>
+                <option value="all" ${settings.repeat === "all" ? "selected" : ""}>${escapeHtml(tr("settings.repeat_opt_all"))}</option>
+                <option value="one" ${settings.repeat === "one" ? "selected" : ""}>${escapeHtml(tr("settings.repeat_opt_one"))}</option>
               </select>
             </div>
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Remember last playback</div>
-                <div class="settings-desc">Simpan lagu & posisi terakhir agar bisa dilanjutkan saat aplikasi dibuka ulang.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.remember"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.remember_desc"))}</div>
               </div>
               <label class="settings-switch">
                 <input type="checkbox" id="set-remember" ${settings.rememberPlayback ? "checked" : ""} />
@@ -206,8 +263,8 @@
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Volume</div>
-                <div class="settings-desc">Atur volume pemutar musik saat ini.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.volume"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.volume_desc"))}</div>
               </div>
               <div class="settings-volume-control">
                 <input type="range" id="set-volume" class="player-slider settings-vol-slider" min="0" max="100" value="${volume}" />
@@ -249,7 +306,7 @@
         ${subHeaderHtml}
         <div class="settings-sub-body">
           <section class="settings-card">
-            <h2 class="settings-card-title">Layout Style</h2>
+            <h2 class="settings-card-title">${escapeHtml(tr("settings.mini_layout"))}</h2>
             <div class="mini-style-picker" role="radiogroup" aria-label="Mini Player style">
               <button type="button" class="mini-style-option ${miniStyle === "compact" ? "selected" : ""}" data-mini-style="compact" role="radio" aria-checked="${miniStyle === "compact"}">
                 <div class="mini-preview-stage">
@@ -281,8 +338,8 @@
                 <div class="mini-style-footer">
                   <span class="mini-radio" aria-hidden="true"></span>
                   <div class="mini-style-text">
-                    <span class="mini-style-name">Compact</span>
-                    <span class="mini-style-hint">Ringkas horizontal</span>
+                    <span class="mini-style-name">${escapeHtml(tr("settings.mini_compact"))}</span>
+                    <span class="mini-style-hint">${escapeHtml(tr("settings.mini_compact_hint"))}</span>
                   </div>
                 </div>
               </button>
@@ -311,8 +368,8 @@
                 <div class="mini-style-footer">
                   <span class="mini-radio" aria-hidden="true"></span>
                   <div class="mini-style-text">
-                    <span class="mini-style-name">Cover Art</span>
-                    <span class="mini-style-hint">Cover besar &amp; kontrol bawah</span>
+                    <span class="mini-style-name">${escapeHtml(tr("settings.mini_cover"))}</span>
+                    <span class="mini-style-hint">${escapeHtml(tr("settings.mini_cover_hint"))}</span>
                   </div>
                 </div>
               </button>
@@ -320,8 +377,8 @@
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Always on top</div>
-                <div class="settings-desc">Tampilkan Mini Player tetap berada di atas jendela aplikasi lain.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.always_on_top"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.always_on_top_desc"))}</div>
               </div>
               <label class="settings-switch">
                 <input type="checkbox" id="set-mini-pinned" ${miniPinned ? "checked" : ""} />
@@ -363,26 +420,26 @@
           <section class="settings-card">
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Recently Played history</div>
-                <div class="settings-desc" id="set-history-desc">${recentCount} lagu tersimpan di riwayat lokal.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.history"))}</div>
+                <div class="settings-desc" id="set-history-desc">${escapeHtml(tr("settings.history_count", { count: recentCount }))}</div>
               </div>
-              <button type="button" class="refresh-btn" id="set-clear-history">Clear History</button>
+              <button type="button" class="refresh-btn" id="set-clear-history">${escapeHtml(tr("settings.clear_history"))}</button>
             </div>
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Audio cache</div>
-                <div class="settings-desc" id="set-cache-desc">Hapus file sementara audio fallback untuk mengosongkan ruang disk.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.audio_cache"))}</div>
+                <div class="settings-desc" id="set-cache-desc">${escapeHtml(tr("settings.audio_cache_desc"))}</div>
               </div>
-              <button type="button" class="refresh-btn" id="set-clear-cache">Clear Cache</button>
+              <button type="button" class="refresh-btn" id="set-clear-cache">${escapeHtml(tr("settings.clear_cache"))}</button>
             </div>
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Sync library data</div>
-                <div class="settings-desc" id="set-sync-desc">Muat ulang Home, New Releases, dan Moods &amp; Genres dari YouTube Music.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.sync_library"))}</div>
+                <div class="settings-desc" id="set-sync-desc">${escapeHtml(tr("settings.sync_library_desc"))}</div>
               </div>
-              <button type="button" class="refresh-btn" id="set-refresh-all">Refresh Now</button>
+              <button type="button" class="refresh-btn" id="set-refresh-all">${escapeHtml(tr("settings.refresh_now"))}</button>
             </div>
           </section>
         </div>
@@ -395,19 +452,19 @@
       document.getElementById("set-clear-history")?.addEventListener("click", () => {
         window.clearPlayHistory?.();
         const desc = document.getElementById("set-history-desc");
-        if (desc) desc.textContent = "Riwayat putar lokal sudah dibersihkan.";
+        if (desc) desc.textContent = tr("settings.history_cleared");
       });
       document.getElementById("set-clear-cache")?.addEventListener("click", () => {
         window.sendToRust?.({ action: "clear_audio_cache" });
         const desc = document.getElementById("set-cache-desc");
-        if (desc) desc.textContent = "Cache audio sementara sudah dibersihkan.";
+        if (desc) desc.textContent = tr("settings.audio_cache_cleared");
       });
       document.getElementById("set-refresh-all")?.addEventListener("click", () => {
         window.sendToRust?.({ action: "load_home_tracks" });
         window.sendToRust?.({ action: "load_new_releases" });
         window.sendToRust?.({ action: "load_mood_genres" });
         const desc = document.getElementById("set-sync-desc");
-        if (desc) desc.textContent = "Menyinkronkan data terbaru di latar belakang...";
+        if (desc) desc.textContent = tr("settings.syncing");
       });
 
       if (window.lucide) window.lucide.createIcons();
@@ -422,19 +479,22 @@
       const curVer = `v${state.app_version || "0.1.0"}`;
       const info = state.update_info;
 
-      let statusText = `Versi terpasang saat ini: ${curVer}.`;
+      let statusText = tr("settings.current_ver", { ver: curVer });
       if (state.is_checking_update) {
-        statusText = "Sedang memeriksa pembaruan dari GitHub Releases...";
+        statusText = tr("settings.checking_msg");
       } else if (state.is_installing_update) {
-        statusText = "Sedang mengunduh file pembaruan...";
+        statusText = tr("settings.downloading_msg");
       } else if (state.update_notice) {
         statusText = state.update_notice;
       } else if (state.update_error) {
         statusText = state.update_error;
       } else if (info?.update_available) {
-        statusText = `Versi baru tersedia: v${info.latest_version}${info.is_prerelease ? " (Beta)" : ""}.`;
+        statusText = tr("settings.update_avail_msg", {
+          ver: info.latest_version,
+          beta: info.is_prerelease ? " (Beta)" : "",
+        });
       } else if (info) {
-        statusText = `Resonance sudah memakai versi terbaru (${curVer}).`;
+        statusText = tr("settings.up_to_date", { ver: curVer });
       }
 
       container.innerHTML = `
@@ -443,7 +503,7 @@
           <section class="settings-card">
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Check for updates</div>
+                <div class="settings-label">${escapeHtml(tr("settings.check_updates"))}</div>
                 <div class="settings-desc">${escapeHtml(statusText)}</div>
               </div>
               <div class="settings-btn-group">
@@ -453,15 +513,15 @@
                     : ""
                 }
                 <button type="button" class="refresh-btn" id="set-check-updates" ${state.is_checking_update ? "disabled" : ""}>
-                  ${state.is_checking_update ? "Checking..." : "Check Now"}
+                  ${escapeHtml(state.is_checking_update ? tr("settings.checking") : tr("settings.check_now"))}
                 </button>
               </div>
             </div>
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Beta Mode (Pre-release)</div>
-                <div class="settings-desc">Aktifkan untuk ikut menerima pembaruan versi Beta sebelum rilis stabil.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.beta_mode"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.beta_mode_desc"))}</div>
               </div>
               <label class="settings-switch">
                 <input type="checkbox" id="set-update-beta" ${updatePrefs.includeBeta ? "checked" : ""} />
@@ -471,8 +531,8 @@
 
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">Auto-check updates on startup</div>
-                <div class="settings-desc">Periksa pembaruan otomatis saat aplikasi dibuka dan selalu minta izin sebelum memasang.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.auto_check"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.auto_check_desc"))}</div>
               </div>
               <label class="settings-switch">
                 <input type="checkbox" id="set-update-auto" ${updatePrefs.autoCheck ? "checked" : ""} />
@@ -513,20 +573,20 @@
           <section class="settings-card">
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">${state.has_cookies ? escapeHtml(state.name || "YouTube Account") : "Guest Mode"}</div>
-                <div class="settings-desc">${state.has_cookies ? escapeHtml(state.handle || "Signed in to YouTube Music") : "Masuk untuk menyinkronkan playlist & rekomendasi pribadi."}</div>
+                <div class="settings-label">${state.has_cookies ? escapeHtml(state.name || "YouTube Account") : escapeHtml(tr("settings.guest_mode"))}</div>
+                <div class="settings-desc">${state.has_cookies ? escapeHtml(state.handle || tr("account.signed_in")) : escapeHtml(tr("settings.guest_desc"))}</div>
               </div>
               ${
                 state.has_cookies
-                  ? `<button type="button" class="refresh-btn" id="set-signout">Sign Out</button>`
-                  : `<button type="button" class="refresh-btn" id="set-signin">Sign In</button>`
+                  ? `<button type="button" class="refresh-btn" id="set-signout">${escapeHtml(tr("account.sign_out"))}</button>`
+                  : `<button type="button" class="refresh-btn" id="set-signin">${escapeHtml(tr("account.sign_in"))}</button>`
               }
             </div>
 
             <div class="settings-row">
               <div class="settings-info">
                 <div class="settings-label">Resonance</div>
-                <div class="settings-desc">Desktop Music Player • Tekan Esc untuk keluar dari Mini Player.</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.about_desc"))}</div>
               </div>
               <span class="settings-version">v${escapeHtml(state.app_version || "0.1.0")}</span>
             </div>
@@ -594,28 +654,28 @@
             <div class="eq-top-left">
               <div class="eq-top-icon"><i data-lucide="audio-lines"></i></div>
               <div class="settings-info">
-                <div class="settings-label">Resonance Sound</div>
-                <div class="settings-desc">Equalizer 10-band real-time dengan soft-limiter otomatis.</div>
+                <div class="settings-label">${escapeHtml(tr("settings.eq_title"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.eq_desc"))}</div>
               </div>
             </div>
-            <label class="settings-switch" title="Aktifkan Equalizer">
+            <label class="settings-switch" title="${escapeHtml(tr("settings.sound"))}">
               <input type="checkbox" id="set-eq-enabled" ${eq.enabled ? "checked" : ""} />
               <span class="settings-slider"></span>
             </label>
           </div>
 
           <div class="eq-body ${eq.enabled ? "" : "disabled"}" id="eq-body">
-            <div class="eq-sublabel">SOUND PROFILE</div>
+            <div class="eq-sublabel">${escapeHtml(tr("settings.eq_profile"))}</div>
             <div class="eq-presets-row" id="eq-presets-row">
               ${presetPillsHtml}
             </div>
 
-            <div class="eq-sublabel">EQUALISER</div>
+            <div class="eq-sublabel">${escapeHtml(tr("settings.eq_equaliser"))}</div>
             <div class="eq-graph-panel">
               <div class="eq-graph-toolbar">
                 <div class="eq-toolbar-left">
-                  <span class="eq-active-profile" id="eq-active-profile">${escapeHtml(eqPresets[eq.preset]?.name || "Custom")}</span>
-                  <button type="button" class="eq-text-btn" id="set-eq-reset">Reset</button>
+                  <span class="eq-active-profile" id="eq-active-profile">${escapeHtml(eqPresets[eq.preset]?.name || tr("common.custom"))}</span>
+                  <button type="button" class="eq-text-btn" id="set-eq-reset">${escapeHtml(tr("common.reset"))}</button>
                 </div>
                 <div class="eq-toolbar-right">
                   <div class="eq-scale-group" role="group" aria-label="Scale range">

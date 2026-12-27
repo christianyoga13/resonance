@@ -18,39 +18,39 @@
             <h1 class="title">Resonance</h1>
           </div>
           <ul class="menu-list">
-            <li class="menu-item">
+            <li class="menu-item" data-page="Home">
               <i data-lucide="home"></i>
-              <span>Home</span>
+              <span data-i18n="nav.home">Beranda</span>
             </li>
-            <li class="menu-item">
+            <li class="menu-item" data-page="Discover">
               <i data-lucide="compass"></i>
-              <span>Discover</span>
+              <span data-i18n="nav.discover">Jelajahi</span>
             </li>
-            <li class="menu-item">
+            <li class="menu-item" data-page="New Releases">
               <i data-lucide="sparkles"></i>
-              <span>New Releases</span>
+              <span data-i18n="nav.new_releases">Rilis Baru</span>
             </li>
           </ul>
           <div class="sidebar-section-header">
-            <p class="playlist">Library</p>
+            <p class="playlist" data-i18n="nav.library">Koleksi</p>
           </div>
           <ul class="menu-list library-list">
-            <li class="menu-item">
+            <li class="menu-item" data-page="Artists">
               <i data-lucide="mic-2"></i>
-              <span>Artists</span>
+              <span data-i18n="nav.artists">Artis</span>
             </li>
-            <li class="menu-item">
+            <li class="menu-item" data-page="Podcasts">
               <i data-lucide="podcast"></i>
-              <span>Podcasts</span>
+              <span data-i18n="nav.podcasts">Podcast</span>
             </li>
-            <li class="menu-item">
+            <li class="menu-item" data-page="Made For You">
               <i data-lucide="radio"></i>
-              <span>Made For You</span>
+              <span data-i18n="nav.made_for_you">Dibuat Untukmu</span>
             </li>
           </ul>
           <div class="playlist-list">
-            <p class="playlist">Playlist</p>
-            <button class="icon-btn" id="btn-add-playlist" title="Tambah Playlist">
+            <p class="playlist" data-i18n="nav.playlist">Playlist</p>
+            <button class="icon-btn" id="btn-add-playlist" title="Buat Playlist" data-i18n-title="nav.add_playlist">
               <i data-lucide="plus"></i>
             </button>
           </div>
@@ -64,11 +64,11 @@
             </div>
             <button class="account-menu-btn primary" id="btn-account-login">
               <i data-lucide="log-in"></i>
-              <span>Sign in to YouTube Music</span>
+              <span data-i18n="account.sign_in_yt">Masuk ke YouTube Music</span>
             </button>
             <button class="account-menu-btn danger" id="btn-account-logout" hidden>
               <i data-lucide="log-out"></i>
-              <span>Sign Out</span>
+              <span data-i18n="account.sign_out">Keluar</span>
             </button>
           </div>
 
@@ -77,10 +77,10 @@
               <i data-lucide="user"></i>
             </div>
             <div class="user-info">
-              <span class="user-name">Guest</span>
-              <span class="user-role">Sign in</span>
+              <span class="user-name" data-i18n="account.guest">Tamu</span>
+              <span class="user-role" data-i18n="account.sign_in">Masuk</span>
             </div>
-            <button class="user-settings-btn" id="btn-open-settings" title="Settings" aria-label="Settings">
+            <button class="user-settings-btn" id="btn-open-settings" title="Pengaturan" data-i18n-title="nav.settings" aria-label="Settings">
               <i data-lucide="settings"></i>
             </button>
           </div>
@@ -89,7 +89,7 @@
 
       <main class="main-area">
         <header class="titlebar" data-drag-region>
-          <button class="gemini-btn" id="btn-open-ai" title="Gemini AI Playlist Generator">
+          <button class="gemini-btn" id="btn-open-ai" title="Gemini AI Playlist Generator" data-i18n-title="nav.ai_generator">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
                 d="M12 2C12.7 7.2 16.8 11.3 22 12C16.8 12.7 12.7 16.8 12 22C11.3 16.8 7.2 12.7 2 12C7.2 11.3 11.3 7.2 12 2Z"
@@ -109,13 +109,13 @@
               <i data-lucide="picture-in-picture-2" class="icon-enter"></i>
               <i data-lucide="maximize-2" class="icon-exit"></i>
             </button>
-            <button class="win-btn" id="btn-min" title="Minimize">
+            <button class="win-btn" id="btn-min" title="Perkecil" data-i18n-title="win.minimize">
               <i data-lucide="minus"></i>
             </button>
-            <button class="win-btn" id="btn-max" title="Maximize">
+            <button class="win-btn" id="btn-max" title="Perbesar" data-i18n-title="win.maximize">
               <i data-lucide="square"></i>
             </button>
-            <button class="win-btn close" id="btn-close" title="Close">
+            <button class="win-btn close" id="btn-close" title="Tutup" data-i18n-title="win.close">
               <i data-lucide="x"></i>
             </button>
           </div>
@@ -181,10 +181,10 @@
     <div class="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
       <div class="update-modal-header">
         <div class="update-modal-title-row">
-          <h2 id="update-modal-title">Pembaruan Tersedia</h2>
+          <h2 id="update-modal-title" data-i18n="update.modal_title">Pembaruan Tersedia</h2>
           <span class="update-badge" id="update-modal-badge" hidden>BETA</span>
         </div>
-        <button type="button" class="win-btn" id="update-modal-close" title="Tutup">
+        <button type="button" class="win-btn" id="update-modal-close" title="Tutup" data-i18n-title="win.close">
           <i data-lucide="x"></i>
         </button>
       </div>
@@ -192,9 +192,9 @@
       <div class="update-modal-notes" id="update-modal-notes"></div>
       <div class="update-modal-status" id="update-modal-status" hidden></div>
       <div class="update-modal-actions">
-        <button type="button" class="refresh-btn" id="update-modal-later">Nanti</button>
-        <button type="button" class="refresh-btn" id="update-modal-release-link">Lihat Release</button>
-        <button type="button" class="playlist-play-btn" id="update-modal-install">Update Sekarang</button>
+        <button type="button" class="refresh-btn" id="update-modal-later" data-i18n="common.later">Nanti</button>
+        <button type="button" class="refresh-btn" id="update-modal-release-link" data-i18n="update.modal_view_release">Lihat Release</button>
+        <button type="button" class="playlist-play-btn" id="update-modal-install" data-i18n="update.modal_install">Update Sekarang</button>
       </div>
     </div>
   </div>
@@ -202,6 +202,7 @@
   <audio id="audio-player" preload="none"></audio>
 
   <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="i18n.js"></script>
   <script src="pages/home.js"></script>
   <script src="pages/discover.js"></script>
   <script src="pages/new-releases.js"></script>

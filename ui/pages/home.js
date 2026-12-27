@@ -77,17 +77,18 @@
 
   function renderRecentSection(tracks) {
     if (tracks.length === 0) return "";
+    const tr = window.t || ((k) => k);
     const [hero, ...rest] = tracks;
     const heroTitle = escapeHtml(hero.title);
 
     const heroHtml = `
-      <article class="recent-hero" data-track-id="${escapeHtml(hero.id)}" title="Putar ${heroTitle}">
+      <article class="recent-hero" data-track-id="${escapeHtml(hero.id)}" title="${escapeHtml(tr("common.play"))} ${heroTitle}">
         <div class="recent-hero-cover">
           <i data-lucide="music"></i>
           ${coverImgTag(hero.cover_url, hero.id)}
         </div>
         <div class="recent-hero-meta">
-          <div class="recent-hero-label">Terakhir diputar</div>
+          <div class="recent-hero-label">${escapeHtml(tr("home.last_played"))}</div>
           <div class="recent-hero-title">${heroTitle}</div>
           <div class="recent-hero-artist">${escapeHtml(hero.artist)}</div>
           <span class="recent-hero-play" aria-hidden="true"><i data-lucide="play"></i></span>
@@ -102,7 +103,7 @@
     return `
       <section class="home-section">
         <div class="section-header">
-          <h2 class="section-title">Recently Played</h2>
+          <h2 class="section-title">${escapeHtml(tr("home.recently_played"))}</h2>
         </div>
         <div class="recent-layout">
           ${heroHtml}
@@ -445,13 +446,13 @@
           ? `
         <section class="home-section">
           <div class="section-header">
-            <h2 class="section-title">Quick Picks</h2>
+            <h2 class="section-title">${escapeHtml((window.t || ((k) => k))("home.quick_picks"))}</h2>
           </div>
 
           <div class="track-list-header">
             <span class="col-num">#</span>
-            <span>Title</span>
-            <span class="col-album">Album</span>
+            <span>${escapeHtml((window.t || ((k) => k))("common.title"))}</span>
+            <span class="col-album">${escapeHtml((window.t || ((k) => k))("common.album"))}</span>
             <span class="col-duration"><i data-lucide="clock"></i></span>
           </div>
           <div class="track-list">
@@ -465,10 +466,10 @@
 
     container.innerHTML = `
       <div class="home-header">
-        <h1 class="title-page">Home</h1>
-        <button class="refresh-btn" id="home-refresh-btn" title="Refresh dari YouTube Music">
+        <h1 class="title-page">${escapeHtml((window.t || ((k) => k))("home.title"))}</h1>
+        <button class="refresh-btn" id="home-refresh-btn" title="${escapeHtml((window.t || ((k) => k))("common.refresh"))}">
           <i data-lucide="refresh-cw"></i>
-          <span>Refresh</span>
+          <span>${escapeHtml((window.t || ((k) => k))("common.refresh"))}</span>
         </button>
       </div>
       ${statusHtml}

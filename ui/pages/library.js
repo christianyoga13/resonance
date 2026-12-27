@@ -121,12 +121,13 @@
         .join("");
     }
 
+    const tr = window.t || ((k) => k);
     container.innerHTML = `
       <div class="home-header">
-        <h1 class="title-page">Artists</h1>
-        <button class="refresh-btn" id="artists-refresh-btn" title="Refresh Artists">
+        <h1 class="title-page">${escapeHtml(tr("artists.title"))}</h1>
+        <button class="refresh-btn" id="artists-refresh-btn" title="${escapeHtml(tr("common.refresh"))}">
           <i data-lucide="refresh-cw"></i>
-          <span>Refresh</span>
+          <span>${escapeHtml(tr("common.refresh"))}</span>
         </button>
       </div>
       ${bodyHtml}
@@ -526,12 +527,13 @@
       `;
     }
 
+    const tr = window.t || ((k) => k);
     container.innerHTML = `
       <div class="home-header">
-        <h1 class="title-page">Podcasts</h1>
-        <button class="refresh-btn" id="podcasts-refresh-btn" title="Refresh Podcasts">
+        <h1 class="title-page">${escapeHtml(tr("podcasts.title"))}</h1>
+        <button class="refresh-btn" id="podcasts-refresh-btn" title="${escapeHtml(tr("common.refresh"))}">
           <i data-lucide="refresh-cw"></i>
-          <span>Refresh</span>
+          <span>${escapeHtml(tr("common.refresh"))}</span>
         </button>
       </div>
 
@@ -541,10 +543,10 @@
           id="podcast-search-input"
           class="search-input"
           type="text"
-          placeholder="Cari podcast atau topik (mis. teknologi, komedi, sejarah)..."
+          placeholder="${escapeHtml(tr("podcasts.placeholder"))}"
           value="${escapeHtml(lastPodcastQuery)}"
         />
-        <button type="submit" class="search-submit-btn">Search</button>
+        <button type="submit" class="search-submit-btn">${escapeHtml(tr("common.search"))}</button>
       </form>
 
       ${bodyHtml}
@@ -656,9 +658,10 @@
         ? `<div class="home-empty">Belum ada rekomendasi Mix. Login YouTube Music atau buat AI Playlist lewat tombol Gemini di pojok kanan atas.</div>`
         : `${aiSectionHtml}${ytSectionHtml}`;
 
+    const tr = window.t || ((k) => k);
     container.innerHTML = `
       <div class="home-header">
-        <h1 class="title-page">Made For You</h1>
+        <h1 class="title-page">${escapeHtml(tr("mfy.title"))}</h1>
       </div>
       ${bodyHtml}
     `;
