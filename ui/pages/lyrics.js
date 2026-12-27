@@ -30,13 +30,15 @@
     activeLineIdx = -1;
     lastSyncedLines = [];
 
+    const tr = window.t || ((k) => k);
+
     if (!track) {
       container.innerHTML = `
         <div class="home-header">
-          <h1 class="title-page">Lyrics</h1>
+          <h1 class="title-page">${escapeHtml(tr("lyrics.title"))}</h1>
         </div>
         <div class="home-empty">
-          Putar lagu terlebih dahulu untuk menampilkan lirik.
+          ${escapeHtml(tr("lyrics.empty"))}
         </div>
       `;
       return;
@@ -66,7 +68,7 @@
             )
             .join("")}
         </div>
-        ${lyrics.source ? `<div class="lyrics-source">Sumber: ${escapeHtml(lyrics.source)}</div>` : ""}
+        ${lyrics.source ? `<div class="lyrics-source">${escapeHtml(tr("lyrics.source", { source: lyrics.source }))}</div>` : ""}
       `;
     } else if (lyrics && lyrics.plain) {
       const lines = lyrics.plain.split(/\r?\n/);
@@ -80,12 +82,12 @@
             )
             .join("")}
         </div>
-        ${lyrics.source ? `<div class="lyrics-source">Sumber: ${escapeHtml(lyrics.source)}</div>` : ""}
+        ${lyrics.source ? `<div class="lyrics-source">${escapeHtml(tr("lyrics.source", { source: lyrics.source }))}</div>` : ""}
       `;
     } else if (error) {
       bodyHtml = `<div class="home-empty">${escapeHtml(error)}</div>`;
     } else {
-      bodyHtml = `<div class="home-empty">Memuat lirik...</div>`;
+      bodyHtml = `<div class="home-empty">${escapeHtml(tr("lyrics.loading"))}</div>`;
     }
 
     container.innerHTML = `
