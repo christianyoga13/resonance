@@ -2,7 +2,8 @@ use serde::Serialize;
 
 use crate::ai::AiPlaylist;
 use crate::ytmusic::{
-    AccountProfile, CachedSnapshot, HomeSection, MoodGenreSection, PlaylistItem, TrackItem,
+    AccountProfile, ArtistPageData, ArtistSection, CachedSnapshot, HomeSection, LyricsData,
+    MoodGenreSection, PlaylistItem, TrackItem,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,6 +47,17 @@ pub struct AppState {
     pub podcasts: Vec<TrackItem>,
     pub is_loading_podcasts: bool,
     pub podcasts_error: Option<String>,
+    pub lyrics_track_id: Option<String>,
+    pub lyrics: Option<LyricsData>,
+    pub is_loading_lyrics: bool,
+    pub lyrics_error: Option<String>,
+    pub artist_sections: Vec<ArtistSection>,
+    pub is_loading_artists: bool,
+    pub artists_error: Option<String>,
+    pub active_artist_name: String,
+    pub artist_page: Option<ArtistPageData>,
+    pub is_loading_artist: bool,
+    pub artist_error: Option<String>,
 }
 
 impl Default for AppState {
@@ -90,6 +102,17 @@ impl Default for AppState {
             podcasts: Vec::new(),
             is_loading_podcasts: false,
             podcasts_error: None,
+            lyrics_track_id: None,
+            lyrics: None,
+            is_loading_lyrics: false,
+            lyrics_error: None,
+            artist_sections: Vec::new(),
+            is_loading_artists: false,
+            artists_error: None,
+            active_artist_name: String::new(),
+            artist_page: None,
+            is_loading_artist: false,
+            artist_error: None,
         }
     }
 }
@@ -258,6 +281,63 @@ impl AppState {
     pub fn set_podcasts_error(&mut self, err: String) {
         self.is_loading_podcasts = false;
         self.podcasts_error = Some(err);
+    }
+
+    pub fn set_lyrics_loading(&mut self, track_id: String) {
+        self.lyrics_track_id = Some(track_id);
+        self.lyrics = None;
+        self.is_loading_lyrics = true;
+        self.lyrics_error = None;
+    }
+
+    pub fn set_lyrics_loaded(&mut self, data: LyricsData) {
+        if self.lyrics_track_id.as_deref() == Some(data.track_id.as_str()) {
+            self.lyrics = Some(data);
+            self.is_loading_lyrics = false;
+            self.lyrics_error = None;
+        }
+    }
+
+    pub fn set_lyrics_error(&mut self, track_id: &str, err: String) {
+        if self.lyrics_track_id.as_deref() == Some(track_id) {
+            self.is_loading_lyrics = false;
+            self.lyrics_error = Some(err);
+        }
+    }
+
+    pub fn set_artists_loading(&mut self) {
+        self.is_loading_artists = true;
+        self.artists_error = None;
+    }
+
+    pub fn set_artists_loaded(&mut self, sections: Vec<ArtistSection>) {
+        self.artist_sections = sections;
+        self.is_loading_artists = false;
+        self.artists_error = None;
+    }
+
+    pub fn set_artists_error(&mut self, err: String) {
+        self.is_loading_artists = false;
+        self.artists_error = Some(err);
+    }
+
+    pub fn set_artist_loading(&mut self, name: String) {
+        self.active_artist_name = name;
+        self.artist_page = None;
+        self.is_loading_artist = true;
+        self.artist_error = None;
+    }
+
+    pub fn set_artist_loaded(&mut self, page: ArtistPageData) {
+        self.active_artist_name = page.name.clone();
+        self.artist_page = Some(page);
+        self.is_loading_artist = false;
+        self.artist_error = None;
+    }
+
+    pub fn set_artist_error(&mut self, err: String) {
+        self.is_loading_artist = false;
+        self.artist_error = Some(err);
     }
 
     pub fn restore_cache(&mut self, cache: CachedSnapshot) {

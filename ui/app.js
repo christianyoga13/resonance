@@ -54,10 +54,14 @@ window.onRustMessage = function (state) {
     window.renderSettingsPage(contentEl, state);
   } else if (window.currentPage === "Artists" && window.renderArtistsPage) {
     window.renderArtistsPage(contentEl, state);
+  } else if (window.currentPage === "Artist" && window.renderArtistDetailPage) {
+    window.renderArtistDetailPage(contentEl, state);
   } else if (window.currentPage === "Podcasts" && window.renderPodcastsPage) {
     window.renderPodcastsPage(contentEl, state);
   } else if (window.currentPage === "Made For You" && window.renderMadeForYouPage) {
     window.renderMadeForYouPage(contentEl, state);
+  } else if (window.currentPage === "Lyrics" && window.renderLyricsPage) {
+    window.renderLyricsPage(contentEl, state);
   }
 };
 
@@ -304,11 +308,42 @@ document.addEventListener("click", (event) => {
 
 const geminiBtn = document.getElementById("btn-open-ai");
 const settingsBtn = document.getElementById("btn-open-settings");
+const lyricsBtn = document.getElementById("player-lyrics");
+let previousNonLyricsPage = "Home";
 
 function syncGeminiButtonState() {
   geminiBtn?.classList.toggle("active", window.currentPage === "AI Playlist");
   settingsBtn?.classList.toggle("active", window.currentPage === "Settings");
+  lyricsBtn?.classList.toggle("active", window.currentPage === "Lyrics");
 }
+
+function requestLyricsForCurrentTrack() {
+  const track = window.getCurrentTrack?.();
+  if (!track?.id) return;
+  const st = window.__appState;
+  if (st?.lyrics?.track_id === track.id || (st?.is_loading_lyrics && st?.lyrics_track_id === track.id)) {
+    return;
+  }
+  sendToRust({
+    action: "load_lyrics",
+    id: track.id,
+    title: track.title || "",
+    artist: track.artist || "",
+  });
+}
+window.requestLyricsForCurrentTrack = requestLyricsForCurrentTrack;
+
+lyricsBtn?.addEventListener("click", () => {
+  if (window.currentPage === "Lyrics") {
+    showPage(previousNonLyricsPage || "Home");
+    return;
+  }
+  previousNonLyricsPage = window.currentPage || "Home";
+  window.currentPage = "Lyrics";
+  syncGeminiButtonState();
+  requestLyricsForCurrentTrack();
+  window.renderLyricsPage?.(contentEl, window.__appState);
+});
 
 geminiBtn?.addEventListener("click", () => {
   window.currentPage = "AI Playlist";
@@ -353,27 +388,44 @@ document.addEventListener("dblclick", (event) => {
 });
 
 const PIN_KEY = "resonance:mini_pinned";
+const MINI_STYLE_KEY = "resonance:mini_style";
 const btnMini = document.getElementById("btn-mini");
 const btnPin = document.getElementById("btn-pin");
+const btnMiniStyle = document.getElementById("btn-mini-style");
 
 function isPinned() {
   return localStorage.getItem(PIN_KEY) !== "0";
 }
 
+function getMiniStyle() {
+  return localStorage.getItem(MINI_STYLE_KEY) === "cover" ? "cover" : "compact";
+}
+
 function syncMiniButtons() {
   const mini = document.body.classList.contains("mini");
   const pinned = isPinned();
+  const style = getMiniStyle();
+  const isCover = mini && style === "cover";
+
+  document.body.classList.toggle("mini-cover", isCover);
+  document.documentElement.classList.toggle("mini-cover", isCover);
+
   btnMini?.setAttribute("title", mini ? "Kembali ke tampilan penuh" : "Mini Player");
   btnPin?.classList.toggle("active", pinned);
   btnPin?.setAttribute("title", pinned ? "Selalu di atas: aktif" : "Selalu di atas: mati");
+  btnMiniStyle?.setAttribute(
+    "title",
+    style === "cover" ? "Ganti ke tampilan Compact" : "Ganti ke tampilan Cover Art Besar"
+  );
 }
 
 function setMiniMode(enabled) {
+  const style = getMiniStyle();
   document.body.classList.toggle("mini", enabled);
   document.documentElement.classList.toggle("mini", enabled);
-  document.querySelector(".player-bar")?.toggleAttribute("data-drag-region", enabled);
+  document.querySelector(".player-bar")?.toggleAttribute("data-drag-region", enabled && style !== "cover");
   syncMiniButtons();
-  sendToRust({ action: "set_mini_player", enabled, pinned: isPinned() });
+  sendToRust({ action: "set_mini_player", enabled, pinned: isPinned(), style });
 }
 
 btnMini?.addEventListener("click", () => {
@@ -389,11 +441,29 @@ btnPin?.addEventListener("click", () => {
   sendToRust({ action: "set_always_on_top", pinned: next });
 });
 
+btnMiniStyle?.addEventListener("click", () => {
+  btnMiniStyle.blur();
+  const next = getMiniStyle() === "cover" ? "compact" : "cover";
+  window.setMiniStylePreference(next);
+});
+
 window.isMiniPinned = isPinned;
 window.setMiniPinnedPreference = function (pinned) {
   localStorage.setItem(PIN_KEY, pinned ? "1" : "0");
   syncMiniButtons();
   sendToRust({ action: "set_always_on_top", pinned: Boolean(pinned) });
+};
+
+window.getMiniStyle = getMiniStyle;
+window.setMiniStylePreference = function (style) {
+  const normalized = style === "cover" ? "cover" : "compact";
+  localStorage.setItem(MINI_STYLE_KEY, normalized);
+  const inMini = document.body.classList.contains("mini");
+  document.querySelector(".player-bar")?.toggleAttribute("data-drag-region", inMini && normalized !== "cover");
+  syncMiniButtons();
+  if (inMini) {
+    sendToRust({ action: "set_mini_player", enabled: true, pinned: isPinned(), style: normalized });
+  }
 };
 
 document.addEventListener("keydown", (event) => {
@@ -437,6 +507,7 @@ document.getElementById("btn-open-settings")?.addEventListener("click", (event) 
   if (accountMenu) accountMenu.hidden = true;
   window.currentPage = "Settings";
   syncGeminiButtonState();
+  window.resetSettingsView?.();
   if (window.renderSettingsPage) {
     window.renderSettingsPage(contentEl, window.__appState);
   }
@@ -468,6 +539,10 @@ function showPage(label) {
     }
   } else if (label === "Artists" && window.renderArtistsPage) {
     window.renderArtistsPage(contentEl, window.__appState);
+    if (!window.__appState?.artist_sections?.length && !window.__appState?.is_loading_artists) {
+      const names = window.collectSeedArtistNames?.(window.__appState) || [];
+      sendToRust({ action: "load_artists", names, force: false });
+    }
   } else if (label === "Podcasts" && window.renderPodcastsPage) {
     window.renderPodcastsPage(contentEl, window.__appState);
     if (!window.__appState?.podcasts?.length && !window.__appState?.is_loading_podcasts) {

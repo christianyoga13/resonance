@@ -52,6 +52,10 @@
         data-category-title="${escapeHtml(item.title)}"
       >
         <div class="genre-name">${escapeHtml(item.title)}</div>
+        <div class="genre-card-art">
+          <i data-lucide="disc-3"></i>
+          ${coverImgTag(item.cover_url)}
+        </div>
       </div>
     `;
   }
@@ -392,11 +396,12 @@
     updateClearVisibility();
     renderResults(state);
 
-    if (
-      (!Array.isArray(state.mood_genres) || state.mood_genres.length === 0) &&
-      !state.is_loading_mood_genres &&
-      window.sendToRust
-    ) {
+    const hasMoods = Array.isArray(state.mood_genres) && state.mood_genres.length > 0;
+    const hasAnyMoodCover =
+      hasMoods &&
+      state.mood_genres.some((sec) => Array.isArray(sec?.items) && sec.items.some((it) => Boolean(it?.cover_url)));
+
+    if ((!hasMoods || !hasAnyMoodCover) && !state.is_loading_mood_genres && window.sendToRust) {
       window.sendToRust({ action: "load_mood_genres" });
     }
 

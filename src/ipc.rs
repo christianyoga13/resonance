@@ -1,6 +1,10 @@
+use std::collections::HashMap;
+
 use serde::Deserialize;
 
+use crate::radio::RadioRequest;
 use crate::state::AppState;
+use crate::ytmusic::TrackItem;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -14,6 +18,33 @@ pub enum IpcCommand {
     LoadMoodCategory { params: String, title: String },
     ClearMoodCategory,
     LoadPodcasts { query: Option<String> },
+    LoadArtists {
+        #[serde(default)]
+        names: Vec<String>,
+        #[serde(default)]
+        force: bool,
+    },
+    LoadArtist { name: String, id: Option<String> },
+    LoadLyrics { id: String, title: String, artist: String },
+    RequestRadio {
+        req_id: u64,
+        seed_id: String,
+        playlist_id: Option<String>,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default)]
+        skips: HashMap<String, u32>,
+        #[serde(default)]
+        recent_artists: Vec<String>,
+    },
+    RecordPlayEvent {
+        track: TrackItem,
+        source: String,
+        started_at: i64,
+        listened_s: f64,
+        duration_s: f64,
+        end_reason: String,
+    },
     GenerateAiPlaylist { prompt: String, count: usize },
     OpenAiPlaylist { id: String },
     DeleteAiPlaylist { id: String },
@@ -24,7 +55,12 @@ pub enum IpcCommand {
     DragWindow,
     Minimize,
     ToggleMaximize,
-    SetMiniPlayer { enabled: bool, pinned: bool },
+    SetMiniPlayer {
+        enabled: bool,
+        pinned: bool,
+        #[serde(default)]
+        style: Option<String>,
+    },
     SetAlwaysOnTop { pinned: bool },
     PlaybackState { is_playing: bool },
     Close,
@@ -40,6 +76,18 @@ pub enum IpcOutcome {
     FetchMoodCategory { params: String, title: String },
     ClearMoodCategory,
     FetchPodcasts(Option<String>),
+    FetchArtists { names: Vec<String>, force: bool },
+    FetchArtist { name: String, id: Option<String> },
+    FetchLyrics { id: String, title: String, artist: String },
+    FetchRadio { req_id: u64, req: RadioRequest },
+    RecordPlayEvent {
+        track: TrackItem,
+        source: String,
+        started_at: i64,
+        listened_s: f64,
+        duration_s: f64,
+        end_reason: String,
+    },
     GenerateAiPlaylist { prompt: String, count: usize },
     OpenAiPlaylist(String),
     DeleteAiPlaylist(String),
@@ -50,7 +98,7 @@ pub enum IpcOutcome {
     DragWindow,
     MinimizeWindow,
     ToggleMaximizeWindow,
-    SetMiniPlayer { enabled: bool, pinned: bool },
+    SetMiniPlayer { enabled: bool, pinned: bool, style: String },
     SetAlwaysOnTop(bool),
     UpdatePlaybackState(bool),
     CloseWindow,
@@ -72,6 +120,43 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
         }
         IpcCommand::ClearMoodCategory => Ok(IpcOutcome::ClearMoodCategory),
         IpcCommand::LoadPodcasts { query } => Ok(IpcOutcome::FetchPodcasts(query)),
+        IpcCommand::LoadArtists { names, force } => Ok(IpcOutcome::FetchArtists { names, force }),
+        IpcCommand::LoadArtist { name, id } => Ok(IpcOutcome::FetchArtist { name, id }),
+        IpcCommand::LoadLyrics { id, title, artist } => {
+            Ok(IpcOutcome::FetchLyrics { id, title, artist })
+        }
+        IpcCommand::RequestRadio {
+            req_id,
+            seed_id,
+            playlist_id,
+            exclude,
+            skips,
+            recent_artists,
+        } => Ok(IpcOutcome::FetchRadio {
+            req_id,
+            req: RadioRequest {
+                seed_id,
+                playlist_id,
+                exclude,
+                skips,
+                recent_artists,
+            },
+        }),
+        IpcCommand::RecordPlayEvent {
+            track,
+            source,
+            started_at,
+            listened_s,
+            duration_s,
+            end_reason,
+        } => Ok(IpcOutcome::RecordPlayEvent {
+            track,
+            source,
+            started_at,
+            listened_s,
+            duration_s,
+            end_reason,
+        }),
         IpcCommand::GenerateAiPlaylist { prompt, count } => {
             Ok(IpcOutcome::GenerateAiPlaylist { prompt, count })
         }
@@ -84,9 +169,15 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
         IpcCommand::DragWindow => Ok(IpcOutcome::DragWindow),
         IpcCommand::Minimize => Ok(IpcOutcome::MinimizeWindow),
         IpcCommand::ToggleMaximize => Ok(IpcOutcome::ToggleMaximizeWindow),
-        IpcCommand::SetMiniPlayer { enabled, pinned } => {
-            Ok(IpcOutcome::SetMiniPlayer { enabled, pinned })
-        }
+        IpcCommand::SetMiniPlayer {
+            enabled,
+            pinned,
+            style,
+        } => Ok(IpcOutcome::SetMiniPlayer {
+            enabled,
+            pinned,
+            style: style.unwrap_or_else(|| String::from("compact")),
+        }),
         IpcCommand::SetAlwaysOnTop { pinned } => Ok(IpcOutcome::SetAlwaysOnTop(pinned)),
         IpcCommand::PlaybackState { is_playing } => Ok(IpcOutcome::UpdatePlaybackState(is_playing)),
         IpcCommand::Close => Ok(IpcOutcome::CloseWindow),
