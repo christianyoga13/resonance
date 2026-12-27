@@ -478,18 +478,19 @@
   }
 
   function repeatLabel(mode) {
-    if (mode === "one") return "Ulangi: 1 Lagu";
-    if (mode === "all") return "Ulangi: Semua";
-    return "Ulangi: Mati";
+    if (mode === "one") return window.t ? window.t("player.repeat_one") : "Repeat: One";
+    if (mode === "all") return window.t ? window.t("player.repeat_all") : "Repeat: All";
+    return window.t ? window.t("player.repeat_off") : "Repeat: Off";
   }
 
   function syncModeButtons() {
     const isShuffle = Boolean(playerSettings.shuffle);
     const repeat = playerSettings.repeat || "all";
     const repeatIcon = repeat === "one" ? "repeat-1" : "repeat";
+    const tr = window.t || ((k) => k);
 
     shuffleBtn?.classList.toggle("active", isShuffle);
-    shuffleBtn?.setAttribute("title", isShuffle ? "Acak: Aktif" : "Acak: Mati");
+    shuffleBtn?.setAttribute("title", isShuffle ? tr("player.shuffle_on") : tr("player.shuffle_off"));
 
     repeatBtn?.classList.toggle("active", repeat !== "off");
     repeatBtn?.setAttribute("title", repeatLabel(repeat));
@@ -498,7 +499,7 @@
     const plShuffle = document.getElementById("playlist-shuffle-btn");
     if (plShuffle) {
       plShuffle.classList.toggle("active", isShuffle);
-      plShuffle.setAttribute("title", isShuffle ? "Acak: Aktif" : "Putar Acak");
+      plShuffle.setAttribute("title", isShuffle ? tr("player.shuffle_on") : tr("player.shuffle_off"));
     }
 
     const plRepeat = document.getElementById("playlist-repeat-btn");
@@ -514,10 +515,16 @@
         if (window.lucide) window.lucide.createIcons();
       }
       if (labelSpan) {
-        labelSpan.textContent = repeat === "one" ? "Loop 1" : repeat === "all" ? "Loop All" : "Loop Off";
+        labelSpan.textContent =
+          repeat === "one"
+            ? tr("common.loop_one")
+            : repeat === "all"
+              ? tr("common.loop_all")
+              : tr("common.loop_off");
       }
     }
   }
+  window.syncPlayerI18n = syncModeButtons;
 
   function pickNextIndex(step) {
     if (queue.length <= 1) return 0;

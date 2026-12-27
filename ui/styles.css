@@ -3289,3 +3289,46 @@ body.mini.mini-cover .player-slider.volume {
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* Language Selector in Settings */
+.lang-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lang-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.lang-option:hover {
+  background: color-mix(in srgb, var(--text) 6%, var(--bg));
+}
+
+.lang-option.selected {
+  border-color: var(--accent);
+}
+
+.lang-option.selected .mini-radio {
+  border-color: var(--accent);
+}
+
+.lang-option.selected .mini-radio::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+}

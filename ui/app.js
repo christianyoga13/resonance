@@ -17,10 +17,11 @@ window.onRustMessage = function (state) {
   const descEl = document.getElementById("account-menu-desc");
 
   if (sidebarUserName && state.name) {
-    sidebarUserName.textContent = state.name;
+    sidebarUserName.textContent = state.has_cookies ? state.name : t("account.guest");
   }
   if (sidebarUserRole) {
-    sidebarUserRole.textContent = state.handle || (state.has_cookies ? "Signed in" : "Sign in");
+    sidebarUserRole.textContent =
+      state.handle || (state.has_cookies ? t("account.signed_in") : t("account.sign_in"));
   }
   if (avatarBox) {
     if (state.avatar_url) {
@@ -34,8 +35,8 @@ window.onRustMessage = function (state) {
     loginBtn.hidden = Boolean(state.has_cookies);
     logoutBtn.hidden = !state.has_cookies;
     descEl.textContent = state.has_cookies
-      ? `Login sebagai ${state.name}.`
-      : "Opsional — login untuk sinkronisasi profil, rekomendasi, & playlist.";
+      ? t("account.desc_signed_in", { name: state.name })
+      : t("account.desc_guest");
   }
 
   renderSidebarPlaylists(state);
@@ -198,13 +199,13 @@ function renderPlaylistPage(container, state) {
   } else if (state?.playlist_error) {
     bodyHtml = `<div class="home-banner error"><span>${escapeHtmlApp(state.playlist_error)}</span></div>`;
   } else if (tracks.length === 0) {
-    bodyHtml = `<div class="home-empty">Playlist ini belum memiliki lagu.</div>`;
+    bodyHtml = `<div class="home-empty">${escapeHtmlApp(t("playlist.empty"))}</div>`;
   } else {
     bodyHtml = `
       <div class="track-list-header">
         <span class="col-num">#</span>
-        <span>Title</span>
-        <span class="col-album">Album</span>
+        <span>${escapeHtmlApp(t("common.title"))}</span>
+        <span class="col-album">${escapeHtmlApp(t("common.album"))}</span>
         <span class="col-duration"><i data-lucide="clock"></i></span>
       </div>
       <div class="track-list">
@@ -239,23 +240,28 @@ function renderPlaylistPage(container, state) {
   const settings = window.getPlayerSettings ? window.getPlayerSettings() : { shuffle: false, repeat: "all" };
   const repeatMode = settings.repeat || "all";
   const repeatIcon = repeatMode === "one" ? "repeat-1" : "repeat";
-  const repeatText = repeatMode === "one" ? "Loop 1" : repeatMode === "all" ? "Loop All" : "Loop Off";
+  const repeatText =
+    repeatMode === "one"
+      ? t("common.loop_one")
+      : repeatMode === "all"
+        ? t("common.loop_all")
+        : t("common.loop_off");
 
   const actionsHtml =
     tracks.length > 0 && !state?.is_loading_playlist
       ? `
         <div class="playlist-actions">
-          <button type="button" class="playlist-play-btn" id="playlist-play-btn" title="Putar Playlist">
+          <button type="button" class="playlist-play-btn" id="playlist-play-btn" title="${escapeHtmlApp(t("common.play"))}">
             <i data-lucide="play"></i>
-            <span>Play</span>
+            <span>${escapeHtmlApp(t("common.play"))}</span>
           </button>
-          <button type="button" class="playlist-action-btn ${settings.shuffle ? "active" : ""}" id="playlist-shuffle-btn" title="${settings.shuffle ? "Acak: Aktif" : "Putar Acak"}">
+          <button type="button" class="playlist-action-btn ${settings.shuffle ? "active" : ""}" id="playlist-shuffle-btn" title="${escapeHtmlApp(settings.shuffle ? t("player.shuffle_on") : t("player.shuffle_off"))}">
             <i data-lucide="shuffle"></i>
-            <span>Shuffle</span>
+            <span>${escapeHtmlApp(t("common.shuffle"))}</span>
           </button>
-          <button type="button" class="playlist-action-btn ${repeatMode !== "off" ? "active" : ""}" id="playlist-repeat-btn" title="Mode Ulang">
+          <button type="button" class="playlist-action-btn ${repeatMode !== "off" ? "active" : ""}" id="playlist-repeat-btn" title="${escapeHtmlApp(repeatText)}">
             <i data-lucide="${repeatIcon}"></i>
-            <span>${repeatText}</span>
+            <span>${escapeHtmlApp(repeatText)}</span>
           </button>
         </div>
       `
@@ -265,7 +271,7 @@ function renderPlaylistPage(container, state) {
     <div class="playlist-hero">
       ${heroArt}
       <div class="playlist-hero-meta">
-        <span class="playlist-hero-label">Playlist</span>
+        <span class="playlist-hero-label">${escapeHtmlApp(t("common.playlist"))}</span>
         <h1 class="title-page">${escapeHtmlApp(title)}</h1>
         ${actionsHtml}
       </div>
@@ -360,9 +366,9 @@ document.getElementById("btn-add-playlist")?.addEventListener("click", () => {
   syncGeminiButtonState();
   if (contentEl) {
     contentEl.innerHTML = `
-      <h1 class="title-page">Buat Playlist Baru</h1>
+      <h1 class="title-page">${escapeHtmlApp(t("playlist.create_title"))}</h1>
       <div class="home-empty">
-        Fitur buat playlist manual akan kita sambungkan di sini. Untuk membuat playlist otomatis dengan AI, klik ikon bintang <b>Gemini</b> di pojok kanan atas.
+        ${escapeHtmlApp(t("playlist.create_desc"))}
       </div>
     `;
   }
@@ -412,12 +418,12 @@ function syncMiniButtons() {
   document.body.classList.toggle("mini-cover", isCover);
   document.documentElement.classList.toggle("mini-cover", isCover);
 
-  btnMini?.setAttribute("title", mini ? "Kembali ke tampilan penuh" : "Mini Player");
+  btnMini?.setAttribute("title", mini ? t("win.mini_exit") : t("win.mini_enter"));
   btnPin?.classList.toggle("active", pinned);
-  btnPin?.setAttribute("title", pinned ? "Selalu di atas: aktif" : "Selalu di atas: mati");
+  btnPin?.setAttribute("title", pinned ? t("win.pin_on") : t("win.pin_off"));
   btnMiniStyle?.setAttribute(
     "title",
-    style === "cover" ? "Ganti ke tampilan Compact" : "Ganti ke tampilan Cover Art Besar"
+    style === "cover" ? t("win.mini_to_compact") : t("win.mini_to_cover")
   );
 }
 
@@ -559,13 +565,24 @@ function showPage(label) {
 
 document.querySelectorAll(".menu-item").forEach((item) => {
   item.addEventListener("click", () => {
-    const label = item.querySelector("span")?.textContent;
+    const label = item.dataset.page || item.querySelector("span")?.textContent;
     if (label) {
       showPage(label);
     }
   });
 });
 
+window.onLanguageChanged = function () {
+  syncMiniButtons();
+  window.syncPlayerI18n?.();
+  if (window.__appState) {
+    window.onRustMessage(window.__appState);
+  } else {
+    showPage(window.currentPage || "Home");
+  }
+};
+
+window.applyStaticI18n?.();
 showPage("Home");
 
 if (window.lucide) {
@@ -619,16 +636,19 @@ function populateUpdateModal(state) {
 
   if (updateModalBadge) updateModalBadge.hidden = !info.is_prerelease;
   if (updateModalVersion) {
-    updateModalVersion.textContent = `Versi saat ini v${info.current_version} → versi baru v${info.latest_version}. Izinkan Resonance mengunduh & memasang pembaruan ini?`;
+    updateModalVersion.textContent = t("update.modal_prompt", {
+      cur: info.current_version,
+      next: info.latest_version,
+    });
   }
   if (updateModalNotes) {
-    updateModalNotes.textContent = info.notes || "Pembaruan fitur dan perbaikan stabilitas terbaru.";
+    updateModalNotes.textContent = info.notes || t("update.modal_default_notes");
   }
 
   if (updateModalStatus) {
     if (state.is_installing_update) {
       updateModalStatus.hidden = false;
-      updateModalStatus.textContent = "Sedang mengunduh installer pembaruan...";
+      updateModalStatus.textContent = t("update.modal_downloading");
     } else if (state.update_notice) {
       updateModalStatus.hidden = false;
       updateModalStatus.textContent = state.update_notice;
@@ -644,8 +664,8 @@ function populateUpdateModal(state) {
   if (updateModalInstallBtn) {
     updateModalInstallBtn.disabled = Boolean(state.is_installing_update);
     updateModalInstallBtn.textContent = state.is_installing_update
-      ? "Mengunduh..."
-      : "Update Sekarang";
+      ? t("update.modal_installing")
+      : t("update.modal_install");
   }
 }
 

@@ -263,19 +263,20 @@
         `
         : "";
 
+    const tr = window.t || ((k) => k);
     const hasContent = sectionsHtml.length > 0 || topHitsHtml.length > 0;
     const bodyHtml = !hasContent
       ? state.is_loading_releases
         ? renderSkeleton()
-        : `<div class="home-empty">Belum ada rilis terbaru yang dimuat. Klik <b>Refresh</b>.</div>`
+        : `<div class="home-empty">${escapeHtml(tr("releases.empty"))}</div>`
       : `${sectionsHtml}${topHitsHtml}`;
 
     container.innerHTML = `
       <div class="home-header">
-        <h1 class="title-page">New Releases</h1>
-        <button class="refresh-btn" id="releases-refresh-btn" title="Refresh New Releases">
+        <h1 class="title-page">${escapeHtml(tr("releases.title"))}</h1>
+        <button class="refresh-btn" id="releases-refresh-btn" title="${escapeHtml(tr("common.refresh"))}">
           <i data-lucide="refresh-cw"></i>
-          <span>Refresh</span>
+          <span>${escapeHtml(tr("common.refresh"))}</span>
         </button>
       </div>
       ${statusHtml}

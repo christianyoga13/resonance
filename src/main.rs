@@ -12,7 +12,7 @@ mod ytmusic;
 use std::borrow::Cow;
 
 #[cfg(target_os = "windows")]
-use tao::platform::windows::WindowExtWindows;
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
@@ -93,6 +93,7 @@ fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
     let (file_path, content_type) = match path {
         "/" | "/index.html" => ("ui/index.html", "text/html; charset=utf-8"),
         "/styles.css" => ("ui/styles.css", "text/css; charset=utf-8"),
+        "/i18n.js" => ("ui/i18n.js", "application/javascript; charset=utf-8"),
         "/app.js" => ("ui/app.js", "application/javascript; charset=utf-8"),
         "/player.js" => ("ui/player.js", "application/javascript; charset=utf-8"),
         "/pages/home.js" => ("ui/pages/home.js", "application/javascript; charset=utf-8"),
@@ -147,6 +148,11 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
     let (status, content_type, body): (u16, &str, &'static [u8]) = match path {
         "/" | "/index.html" => (200, "text/html; charset=utf-8", include_bytes!("../ui/index.html")),
         "/styles.css" => (200, "text/css; charset=utf-8", include_bytes!("../ui/styles.css")),
+        "/i18n.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/i18n.js"),
+        ),
         "/app.js" => (
             200,
             "application/javascript; charset=utf-8",
@@ -207,9 +213,10 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
 fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use std::time::{Duration, SystemTime};
 
-    const WATCHED_FILES: [&str; 11] = [
+    const WATCHED_FILES: [&str; 12] = [
         "ui/index.html",
         "ui/styles.css",
+        "ui/i18n.js",
         "ui/app.js",
         "ui/player.js",
         "ui/pages/home.js",
@@ -262,12 +269,33 @@ fn build_webview_for_window(
     }
 }
 
-fn load_window_icon() -> Option<Icon> {
-    let image = image::load_from_memory(include_bytes!("../ui/resonance.png"))
-        .ok()?
+fn load_window_icon_sized(size: u32) -> Option<Icon> {
+    let img = image::load_from_memory(include_bytes!("../ui/resonance.png")).ok()?;
+    let resized = img
+        .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
         .into_rgba8();
-    let (width, height) = image.dimensions();
-    Icon::from_rgba(image.into_raw(), width, height).ok()
+    let (width, height) = resized.dimensions();
+    Icon::from_rgba(resized.into_raw(), width, height).ok()
+}
+
+fn load_window_icon() -> Option<Icon> {
+    #[cfg(target_os = "windows")]
+    let size = unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        GetSystemMetrics(SM_CXSMICON).clamp(16, 64) as u32
+    };
+    #[cfg(not(target_os = "windows"))]
+    let size = 64;
+    load_window_icon_sized(size)
+}
+
+#[cfg(target_os = "windows")]
+fn load_taskbar_icon() -> Option<Icon> {
+    let size = unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXICON};
+        GetSystemMetrics(SM_CXICON).clamp(32, 128) as u32
+    };
+    load_window_icon_sized(size)
 }
 
 fn extract_and_save_login_cookies(lwv: &wry::WebView) -> bool {
@@ -360,6 +388,10 @@ fn main() -> wry::Result<()> {
         .with_inner_size(initial_size)
         .with_min_inner_size(LogicalSize::new(820.0, 540.0))
         .with_decorations(false);
+    #[cfg(target_os = "windows")]
+    {
+        win_builder = win_builder.with_taskbar_icon(load_taskbar_icon());
+    }
     if let Some(pos) = initial_pos {
         win_builder = win_builder.with_position(pos);
     }

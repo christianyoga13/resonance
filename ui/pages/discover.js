@@ -116,18 +116,20 @@
     }
 
     if (state?.mood_genres_error && sections.length === 0) {
+      const tr = window.t || ((k) => k);
       return `
         <div class="home-banner error">
           <span>${escapeHtml(state.mood_genres_error)}</span>
-          <button type="button" class="retry-btn" id="discover-retry-moods">Coba lagi</button>
+          <button type="button" class="retry-btn" id="discover-retry-moods">${escapeHtml(tr("common.retry"))}</button>
         </div>
       `;
     }
 
     if (sections.length === 0) {
+      const tr = window.t || ((k) => k);
       return `
         <div class="home-empty">
-          Kategori Mood & Genre belum dimuat.
+          ${escapeHtml(tr("discover.no_moods"))}
         </div>
       `;
     }
@@ -160,7 +162,7 @@
     } else if (state?.category_error) {
       bodyHtml = `<div class="home-banner error"><span>${escapeHtml(state.category_error)}</span></div>`;
     } else if (playlists.length === 0) {
-      bodyHtml = `<div class="home-empty">Tidak ada playlist ditemukan untuk kategori ini.</div>`;
+      bodyHtml = `<div class="home-empty">${escapeHtml((window.t || ((k) => k))("discover.no_category_playlists"))}</div>`;
     } else {
       bodyHtml = `<div class="releases-grid">${playlists.map(renderPlaylistCard).join("")}</div>`;
     }
@@ -171,7 +173,7 @@
           <div class="section-title-group">
             <button type="button" class="refresh-btn" id="discover-back-btn">
               <i data-lucide="arrow-left"></i>
-              <span>Moods &amp; Genres</span>
+              <span>${escapeHtml((window.t || ((k) => k))("discover.moods_genres"))}</span>
             </button>
             <h2 class="section-title">${escapeHtml(title)}</h2>
           </div>
@@ -283,10 +285,12 @@
       return;
     }
 
+    const tr = window.t || ((k) => k);
+
     if (results.length === 0) {
       resultsEl.innerHTML = `
         <div class="home-empty">
-          Tidak ada hasil untuk <b>"${escapeHtml(query)}"</b>.
+          ${escapeHtml(tr("discover.no_results", { query }))}
         </div>
       `;
       return;
@@ -295,13 +299,13 @@
     resultsEl.innerHTML = `
       <div class="section-header">
         <div class="section-title-group">
-          <h2 class="section-title">Search Results</h2>
+          <h2 class="section-title">${escapeHtml(tr("discover.search_results"))}</h2>
         </div>
       </div>
       <div class="track-list-header">
         <span class="col-num">#</span>
-        <span>Title</span>
-        <span class="col-album">Album</span>
+        <span>${escapeHtml(tr("common.title"))}</span>
+        <span class="col-album">${escapeHtml(tr("common.album"))}</span>
         <span class="col-duration"><i data-lucide="clock"></i></span>
       </div>
       <div class="track-list">
@@ -341,8 +345,9 @@
       category_error: null,
     };
 
+    const tr = window.t || ((k) => k);
     container.innerHTML = `
-      <h1 class="title-page">Discover</h1>
+      <h1 class="title-page">${escapeHtml(tr("discover.title"))}</h1>
 
       <form class="search-bar" id="discover-search-form" autocomplete="off">
         <i data-lucide="search" class="search-icon"></i>
@@ -350,13 +355,13 @@
           id="discover-search-input"
           class="search-input"
           type="text"
-          placeholder="Cari judul lagu, artis, atau album..."
+          placeholder="${escapeHtml(tr("discover.placeholder"))}"
           value="${escapeHtml(state.search_query || "")}"
         />
-        <button type="button" class="search-clear-btn" id="discover-clear-btn" title="Hapus">
+        <button type="button" class="search-clear-btn" id="discover-clear-btn" title="${escapeHtml(tr("common.clear"))}">
           <i data-lucide="x"></i>
         </button>
-        <button type="submit" class="search-submit-btn">Search</button>
+        <button type="submit" class="search-submit-btn">${escapeHtml(tr("common.search"))}</button>
       </form>
 
       <div id="discover-results"></div>
