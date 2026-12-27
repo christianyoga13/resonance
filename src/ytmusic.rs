@@ -131,12 +131,32 @@ fn remember_unplayable(video_id: &str, reason: &str) {
     }
 }
 
-/// Lokasi folder konfigurasi aplikasi (`%APPDATA%\Resonance`) untuk opsional `cookies.txt`.
+/// Lokasi folder konfigurasi aplikasi (`%APPDATA%\Resonance` di Windows, `~/.config/resonance` di Linux/macOS).
 pub fn app_config_dir() -> PathBuf {
-    if let Ok(app_data) = std::env::var("APPDATA") {
-        let dir = PathBuf::from(app_data).join("Resonance");
-        let _ = fs::create_dir_all(&dir);
-        return dir;
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(app_data) = std::env::var("APPDATA") {
+            let dir = PathBuf::from(app_data).join("Resonance");
+            let _ = fs::create_dir_all(&dir);
+            return dir;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && !xdg.trim().is_empty()
+        {
+            let dir = PathBuf::from(xdg).join("resonance");
+            let _ = fs::create_dir_all(&dir);
+            return dir;
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            let dir = PathBuf::from(home).join(".config").join("resonance");
+            let _ = fs::create_dir_all(&dir);
+            return dir;
+        }
     }
     PathBuf::from(".")
 }
@@ -2223,6 +2243,7 @@ fn parse_byte_range(range_header: Option<&str>, total_len: u64) -> (u64, u64, bo
     (0, last_byte, false)
 }
 
+#[cfg(target_os = "windows")]
 fn find_winget_tool_dir(pkg_prefix: &str, exe_name: &str) -> Option<PathBuf> {
     let local_app_data = std::env::var("LOCALAPPDATA").ok()?;
     let packages = PathBuf::from(local_app_data)
@@ -2242,33 +2263,39 @@ fn find_winget_tool_dir(pkg_prefix: &str, exe_name: &str) -> Option<PathBuf> {
 }
 
 fn find_yt_dlp() -> PathBuf {
-    // 1. Cek di sebelah `music-player.exe` (siap untuk bundling installer nanti)
+    let bundled_name = if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    };
+
     if let Ok(exe_path) = std::env::current_exe()
         && let Some(dir) = exe_path.parent()
     {
-        let bundled = dir.join("yt-dlp.exe");
+        let bundled = dir.join(bundled_name);
         if bundled.exists() {
             return bundled;
         }
     }
 
-    // 2. Cek lokasi default instalasi WinGet di Windows (walau PATH terminal belum ter-refresh)
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        let link = PathBuf::from(&local_app_data)
-            .join("Microsoft")
-            .join("WinGet")
-            .join("Links")
-            .join("yt-dlp.exe");
-        if link.exists() {
-            return link;
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let link = PathBuf::from(&local_app_data)
+                .join("Microsoft")
+                .join("WinGet")
+                .join("Links")
+                .join("yt-dlp.exe");
+            if link.exists() {
+                return link;
+            }
+        }
+
+        if let Some(dir) = find_winget_tool_dir("yt-dlp.yt-dlp", "yt-dlp.exe") {
+            return dir.join("yt-dlp.exe");
         }
     }
 
-    if let Some(dir) = find_winget_tool_dir("yt-dlp.yt-dlp", "yt-dlp.exe") {
-        return dir.join("yt-dlp.exe");
-    }
-
-    // 3. Fallback ke `PATH` sistem
     PathBuf::from("yt-dlp")
 }
 
