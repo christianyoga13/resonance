@@ -26,6 +26,7 @@
   let loadedTrackId = null;
   let pendingSeekTime = 0;
   let lastSaveMs = 0;
+  let audioRetryCount = 0;
   const prefetchedIds = new Set();
 
   function showPlayerBar() {
@@ -102,8 +103,12 @@
         ? formatTime(track.duration)
         : "0:00";
 
-    const coverTag = track.cover_url
-      ? `<img class="cover-img" src="${track.cover_url}" alt="" referrerpolicy="no-referrer" onerror="this.remove()" />`
+    const fallbackSrc = track.id
+      ? `https://i.ytimg.com/vi/${encodeURIComponent(track.id)}/hqdefault.jpg`
+      : "";
+    const coverSrc = track.cover_url || fallbackSrc;
+    const coverTag = coverSrc
+      ? `<img class="cover-img" src="${coverSrc}" alt="" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb&&'${fallbackSrc}'){this.dataset.fb=1;this.src='${fallbackSrc}';}else{this.remove();}" />`
       : "";
     coverBox.innerHTML = `
       <i data-lucide="music"></i>
@@ -113,18 +118,20 @@
     highlightActiveTrack();
   }
 
-  function startAudioForCurrentTrack(resumeAtSeconds) {
+  function startAudioForCurrentTrack(resumeAtSeconds, isRetry = false) {
     if (!currentTrack) return;
+    if (!isRetry) audioRetryCount = 0;
     pendingSeekTime = Number.isFinite(resumeAtSeconds) && resumeAtSeconds > 0 ? resumeAtSeconds : 0;
     loadedTrackId = currentTrack.id;
 
-    artistEl.textContent = "Memuat audio...";
+    artistEl.textContent = isRetry ? "Menyambung ulang audio..." : "Memuat audio...";
     if (pendingSeekTime === 0) {
       currentTimeEl.textContent = "0:00";
       seekBar.value = 0;
     }
 
-    audio.src = `stream/${encodeURIComponent(currentTrack.id)}`;
+    const cacheBust = isRetry ? `?retry=${audioRetryCount}` : "";
+    audio.src = `stream/${encodeURIComponent(currentTrack.id)}${cacheBust}`;
     audio.play().catch((err) => {
       console.error("Gagal memutar audio:", err);
       artistEl.textContent = "Gagal memutar lagu (coba lagu lain atau login)";
@@ -309,6 +316,16 @@
     savePlaybackState(true);
   });
   audio?.addEventListener("error", () => {
+    if (currentTrack && loadedTrackId === currentTrack.id && audioRetryCount < 1) {
+      audioRetryCount += 1;
+      const resumeAt = Number.isFinite(audio.currentTime) && audio.currentTime > 0 ? audio.currentTime : pendingSeekTime;
+      setTimeout(() => {
+        if (currentTrack && loadedTrackId === currentTrack.id) {
+          startAudioForCurrentTrack(resumeAt, true);
+        }
+      }, 400);
+      return;
+    }
     artistEl.textContent = "Gagal memuat audio (coba lagi atau login)";
     setButtonIcon(playBtn, "play");
   });
