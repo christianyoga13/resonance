@@ -46,6 +46,10 @@ static UNPLAYABLE_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = O
 static PLAYLIST_CACHE: OnceLock<Mutex<HashMap<String, Vec<TrackItem>>>> = OnceLock::new();
 static MOOD_CATEGORY_CACHE: OnceLock<Mutex<HashMap<String, Vec<PlaylistItem>>>> = OnceLock::new();
 static PODCAST_CACHE: OnceLock<Mutex<Option<Vec<TrackItem>>>> = OnceLock::new();
+static LYRICS_CACHE: OnceLock<Mutex<HashMap<String, LyricsData>>> = OnceLock::new();
+static ARTIST_CACHE: OnceLock<Mutex<HashMap<String, ArtistPageData>>> = OnceLock::new();
+static ARTIST_DIR_CACHE: OnceLock<Mutex<Option<Vec<ArtistSection>>>> = OnceLock::new();
+static ARTIST_SUMMARY_CACHE: OnceLock<Mutex<HashMap<String, ArtistSummary>>> = OnceLock::new();
 static PREFETCH_TX: OnceLock<Mutex<mpsc::Sender<String>>> = OnceLock::new();
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
@@ -59,6 +63,22 @@ fn mood_category_cache() -> &'static Mutex<HashMap<String, Vec<PlaylistItem>>> {
 
 fn podcast_cache() -> &'static Mutex<Option<Vec<TrackItem>>> {
     PODCAST_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn lyrics_cache() -> &'static Mutex<HashMap<String, LyricsData>> {
+    LYRICS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn artist_cache() -> &'static Mutex<HashMap<String, ArtistPageData>> {
+    ARTIST_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn artist_dir_cache() -> &'static Mutex<Option<Vec<ArtistSection>>> {
+    ARTIST_DIR_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn artist_summary_cache() -> &'static Mutex<HashMap<String, ArtistSummary>> {
+    ARTIST_SUMMARY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn prefetch_sender() -> mpsc::Sender<String> {
@@ -244,6 +264,8 @@ pub struct TrackItem {
 pub struct MoodGenreItem {
     pub title: String,
     pub params: String,
+    #[serde(default)]
+    pub cover_url: String,
 }
 
 /// Kelompok kategori dari YouTube Music (mis. `Moods & moments` dan `Genres`).
@@ -275,6 +297,49 @@ pub struct HomeData {
 }
 
 /// Data lengkap untuk halaman New Releases (section album/single + daftar Top New Hits).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistSummary {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub avatar_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistSection {
+    pub title: String,
+    pub artists: Vec<ArtistSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistPageData {
+    pub id: String,
+    pub name: String,
+    pub subscribers: String,
+    pub description: String,
+    pub avatar_url: String,
+    pub top_songs: Vec<TrackItem>,
+    pub albums: Vec<PlaylistItem>,
+    pub singles: Vec<PlaylistItem>,
+    pub videos: Vec<TrackItem>,
+    pub featured_on: Vec<PlaylistItem>,
+    pub related_artists: Vec<ArtistSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricsLine {
+    pub time_sec: f32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricsData {
+    pub track_id: String,
+    pub synced: Vec<LyricsLine>,
+    pub plain: String,
+    pub source: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct NewReleasesData {
     pub tracks: Vec<TrackItem>,
@@ -344,14 +409,24 @@ fn innertube_context() -> Value {
     })
 }
 
-/// Membaca `cookies.txt` (format Netscape) menjadi header `Cookie` + nilai `SAPISID`
-/// untuk membuat header `Authorization: SAPISIDHASH ...` (sama seperti Avyra & BitChord-PC).
+fn sapisid_hash(now: u64, sid: &str) -> String {
+    let mut hasher = Sha1::new();
+    hasher.update(format!("{now} {sid} https://music.youtube.com").as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn load_innertube_auth() -> Option<(String, String)> {
     let path = find_cookies_file()?;
     let raw = fs::read_to_string(path).ok()?;
 
     let mut pairs: Vec<String> = Vec::new();
     let mut sapisid: Option<String> = None;
+    let mut sapisid_1p: Option<String> = None;
+    let mut sapisid_3p: Option<String> = None;
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -364,15 +439,15 @@ fn load_innertube_auth() -> Option<(String, String)> {
         }
         let name = cols[5];
         let value = cols[6];
-        if (name == "SAPISID" || name == "__Secure-3PAPISID")
-            && (sapisid.is_none() || name == "SAPISID")
-        {
-            sapisid = Some(value.to_string());
+        match name {
+            "SAPISID" => sapisid = Some(value.to_string()),
+            "__Secure-1PAPISID" => sapisid_1p = Some(value.to_string()),
+            "__Secure-3PAPISID" => sapisid_3p = Some(value.to_string()),
+            _ => {}
         }
         pairs.push(format!("{name}={value}"));
     }
 
-    let sid = sapisid?;
     if pairs.is_empty() {
         return None;
     }
@@ -382,16 +457,22 @@ fn load_innertube_auth() -> Option<(String, String)> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let mut hasher = Sha1::new();
-    hasher.update(format!("{now} {sid} https://music.youtube.com").as_bytes());
-    let hash_hex: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let mut auth_parts = Vec::new();
+    if let Some(ref sid) = sapisid.as_ref().or(sapisid_3p.as_ref()) {
+        auth_parts.push(format!("SAPISIDHASH {now}_{}", sapisid_hash(now, sid)));
+    }
+    if let Some(ref sid1) = sapisid_1p {
+        auth_parts.push(format!("SAPISID1PHASH {now}_{}", sapisid_hash(now, sid1)));
+    }
+    if let Some(ref sid3) = sapisid_3p {
+        auth_parts.push(format!("SAPISID3PHASH {now}_{}", sapisid_hash(now, sid3)));
+    }
 
-    let auth_header = format!("SAPISIDHASH {now}_{hash_hex}");
-    Some((pairs.join("; "), auth_header))
+    if auth_parts.is_empty() {
+        return None;
+    }
+
+    Some((pairs.join("; "), auth_parts.join(" ")))
 }
 
 fn innertube_post(client: &Client, endpoint: &str, mut body: Value) -> Result<Value, String> {
@@ -436,11 +517,8 @@ pub fn fetch_account_data() -> Result<AccountData, String> {
     let client = build_http_client(15)?;
 
     let menu_json = innertube_post(&client, "account/account_menu", json!({}))?;
-    let profile = parse_account_profile(&menu_json).unwrap_or(AccountProfile {
-        name: String::from("YouTube Account"),
-        handle: String::from("Signed in"),
-        avatar_url: String::new(),
-    });
+    let profile = parse_account_profile(&menu_json)
+        .ok_or_else(|| "SESSION_EXPIRED".to_string())?;
 
     let mut playlists = Vec::new();
     let mut seen = HashSet::new();
@@ -713,6 +791,53 @@ pub fn fetch_moods_and_genres() -> Result<Vec<MoodGenreSection>, String> {
         return Err("Tidak ada kategori Mood & Genre dari YouTube Music".to_string());
     }
 
+    let mut unique_params: Vec<String> = Vec::new();
+    let mut seen_params = HashSet::new();
+    for sec in &sections {
+        for item in &sec.items {
+            if seen_params.insert(item.params.clone()) {
+                unique_params.push(item.params.clone());
+            }
+        }
+    }
+
+    let mut cover_map: HashMap<String, String> = HashMap::new();
+    for chunk in unique_params.chunks(16) {
+        let fetched: Vec<(String, String)> = std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|p| {
+                    s.spawn(move || {
+                        let cover = fetch_mood_category_playlists(p)
+                            .ok()
+                            .and_then(|pls| {
+                                pls.into_iter()
+                                    .find(|pl| !pl.cover_url.is_empty())
+                                    .map(|pl| pl.cover_url)
+                            })
+                            .unwrap_or_default();
+                        (p.clone(), cover)
+                    })
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+
+        for (p, cover) in fetched {
+            if !cover.is_empty() {
+                cover_map.insert(p, cover);
+            }
+        }
+    }
+
+    for sec in &mut sections {
+        for item in &mut sec.items {
+            if let Some(url) = cover_map.get(&item.params) {
+                item.cover_url = url.clone();
+            }
+        }
+    }
+
     Ok(sections)
 }
 
@@ -729,9 +854,9 @@ pub fn fetch_mood_category_playlists(params: &str) -> Result<Vec<PlaylistItem>, 
         return Ok(cached.clone());
     }
 
-    let client = build_http_client(15)?;
+    let client = http_client()?;
     let json = innertube_post(
-        &client,
+        client,
         "browse",
         json!({
             "browseId": "FEmusic_moods_and_genres_category",
@@ -871,6 +996,721 @@ pub fn fetch_podcasts(query_override: Option<&str>) -> Result<Vec<TrackItem>, St
     }
 
     Ok(episodes)
+}
+
+const ARTISTS_FILTER_PARAM: &str = "EgWKAQIgAWoKEAkQBRAKEAMQBA==";
+
+fn normalize_artist_browse_id(raw: &str) -> Option<String> {
+    let id = raw.strip_prefix("MPLA").unwrap_or(raw);
+    if id.starts_with("UC") && id.len() >= 12 {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+fn collect_artists_from_browse(value: &Value, out: &mut Vec<ArtistSummary>, max: usize) {
+    if out.len() >= max {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            if let Some(item) = map.get("musicTwoRowItemRenderer")
+                && let Some(raw_bid) = item
+                    .pointer("/navigationEndpoint/browseEndpoint/browseId")
+                    .and_then(Value::as_str)
+                && let Some(bid) = normalize_artist_browse_id(raw_bid)
+            {
+                let name = join_runs(item.pointer("/title/runs"));
+                if !name.is_empty() && !out.iter().any(|a| a.id == bid) {
+                    let subtitle = join_runs(item.pointer("/subtitle/runs"));
+                    let avatar_url = extract_best_thumbnail(item);
+                    out.push(ArtistSummary {
+                        id: bid,
+                        name,
+                        subtitle,
+                        avatar_url,
+                    });
+                }
+            }
+            if let Some(item) = map.get("musicResponsiveListItemRenderer")
+                && let Some(raw_bid) = item
+                    .pointer("/navigationEndpoint/browseEndpoint/browseId")
+                    .and_then(Value::as_str)
+                && let Some(bid) = normalize_artist_browse_id(raw_bid)
+            {
+                let name = join_runs(
+                    item.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+                );
+                if !name.is_empty() && !out.iter().any(|a| a.id == bid) {
+                    let subtitle = join_runs(
+                        item.pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text/runs"),
+                    );
+                    let avatar_url = extract_best_thumbnail(item);
+                    out.push(ArtistSummary {
+                        id: bid,
+                        name,
+                        subtitle,
+                        avatar_url,
+                    });
+                }
+            }
+            for child in map.values() {
+                collect_artists_from_browse(child, out, max);
+                if out.len() >= max {
+                    return;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_artists_from_browse(child, out, max);
+                if out.len() >= max {
+                    return;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn resolve_artist_summary(client: &Client, name: &str) -> Option<ArtistSummary> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let key = trimmed.to_lowercase();
+    if let Ok(cache) = artist_summary_cache().lock()
+        && let Some(cached) = cache.get(&key)
+    {
+        return Some(cached.clone());
+    }
+
+    let search_json = innertube_post(
+        client,
+        "search",
+        json!({
+            "query": trimmed,
+            "params": ARTISTS_FILTER_PARAM
+        }),
+    )
+    .ok()?;
+
+    let mut found = Vec::new();
+    collect_artists_from_browse(&search_json, &mut found, 1);
+    let summary = found.into_iter().next()?;
+
+    if let Ok(mut cache) = artist_summary_cache().lock() {
+        cache.insert(key, summary.clone());
+    }
+    Some(summary)
+}
+
+pub fn fetch_artists_directory(
+    seed_names: &[String],
+    force_refresh: bool,
+) -> Result<Vec<ArtistSection>, String> {
+    if !force_refresh
+        && let Ok(cache) = artist_dir_cache().lock()
+        && let Some(cached) = cache.as_ref()
+        && !cached.is_empty()
+    {
+        return Ok(cached.clone());
+    }
+
+    let client = http_client()?;
+    let mut sections: Vec<ArtistSection> = Vec::new();
+
+    // 1. Subscribed & library artists when signed in (native artist avatars).
+    if find_cookies_file().is_some() {
+        let mut library_artists = Vec::new();
+        if let Ok(json) = innertube_post(
+            client,
+            "browse",
+            json!({ "browseId": "FEmusic_library_corpus_artists" }),
+        ) {
+            collect_artists_from_browse(&json, &mut library_artists, 18);
+        }
+        if library_artists.len() < 12
+            && let Ok(json) = innertube_post(
+                client,
+                "browse",
+                json!({ "browseId": "FEmusic_library_corpus_track_artists" }),
+            )
+        {
+            collect_artists_from_browse(&json, &mut library_artists, 18);
+        }
+        if !library_artists.is_empty() {
+            sections.push(ArtistSection {
+                title: String::from("Your Artists"),
+                artists: library_artists,
+            });
+        }
+    }
+
+    // 2. Recently listened artists resolved to official YT Music artist profiles & avatars.
+    let mut unique_seeds: Vec<String> = Vec::new();
+    let mut seen_seed_keys = HashSet::new();
+    for raw in seed_names {
+        let cleaned = raw.trim();
+        if cleaned.is_empty() || cleaned.eq_ignore_ascii_case("youtube music") {
+            continue;
+        }
+        if seen_seed_keys.insert(cleaned.to_lowercase()) {
+            unique_seeds.push(cleaned.to_string());
+            if unique_seeds.len() >= 12 {
+                break;
+            }
+        }
+    }
+
+    if !unique_seeds.is_empty() {
+        let resolved: Vec<Option<ArtistSummary>> = std::thread::scope(|s| {
+            let handles: Vec<_> = unique_seeds
+                .iter()
+                .map(|name| s.spawn(move || resolve_artist_summary(client, name)))
+                .collect();
+            handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+
+        let mut recent_artists = Vec::new();
+        let mut seen_ids = HashSet::new();
+        for item in resolved.into_iter().flatten() {
+            if seen_ids.insert(item.id.clone()) {
+                recent_artists.push(item);
+            }
+        }
+        if !recent_artists.is_empty() {
+            sections.push(ArtistSection {
+                title: String::from("Recently Listened"),
+                artists: recent_artists,
+            });
+        }
+    }
+
+    // 3. Top Artists from YouTube Music Charts (fallback to related artists of top recent artist).
+    let mut chart_artists = Vec::new();
+    if let Ok(json) = innertube_post(client, "browse", json!({ "browseId": "FEmusic_charts" })) {
+        collect_artists_from_browse(&json, &mut chart_artists, 12);
+    }
+    if !chart_artists.is_empty() {
+        sections.push(ArtistSection {
+            title: String::from("Top Artists"),
+            artists: chart_artists,
+        });
+    } else if let Some(first_id) = sections
+        .iter()
+        .flat_map(|s| s.artists.iter())
+        .map(|a| a.id.clone())
+        .next()
+        && let Ok(json) = innertube_post(client, "browse", json!({ "browseId": first_id }))
+    {
+        let mut related = Vec::new();
+        collect_artists_from_browse(&json, &mut related, 12);
+        if !related.is_empty() {
+            sections.push(ArtistSection {
+                title: String::from("Recommended Artists"),
+                artists: related,
+            });
+        }
+    }
+
+    if !sections.is_empty()
+        && let Ok(mut cache) = artist_dir_cache().lock()
+    {
+        *cache = Some(sections.clone());
+    }
+
+    Ok(sections)
+}
+
+pub fn fetch_artist_page(name: &str, browse_id: Option<&str>) -> Result<ArtistPageData, String> {
+    let trimmed = name.trim();
+    let cache_key = browse_id
+        .and_then(normalize_artist_browse_id)
+        .unwrap_or_else(|| trimmed.to_lowercase());
+
+    if let Ok(cache) = artist_cache().lock()
+        && let Some(cached) = cache.get(&cache_key)
+    {
+        return Ok(cached.clone());
+    }
+
+    let client = http_client()?;
+    let mut fallback_avatar = String::new();
+    let channel_id = match browse_id.and_then(normalize_artist_browse_id) {
+        Some(id) => Some(id),
+        None => resolve_artist_summary(client, trimmed).map(|summary| {
+            fallback_avatar = summary.avatar_url;
+            summary.id
+        }),
+    };
+
+    let mut page = ArtistPageData {
+        id: channel_id.clone().unwrap_or_default(),
+        name: trimmed.to_string(),
+        subscribers: String::new(),
+        description: String::new(),
+        avatar_url: fallback_avatar,
+        top_songs: Vec::new(),
+        albums: Vec::new(),
+        singles: Vec::new(),
+        videos: Vec::new(),
+        featured_on: Vec::new(),
+        related_artists: Vec::new(),
+    };
+
+    if let Some(ref cid) = channel_id
+        && let Ok(json) = innertube_post(client, "browse", json!({ "browseId": cid }))
+    {
+        if let Some(hdr) = find_object_by_key(&json, "musicImmersiveHeaderRenderer")
+            .or_else(|| find_object_by_key(&json, "musicVisualHeaderRenderer"))
+        {
+            let h_name = join_runs(hdr.pointer("/title/runs"));
+            if !h_name.is_empty() {
+                page.name = h_name;
+            }
+            page.subscribers = join_runs(
+                hdr.pointer("/subscriptionButton/subscribeButtonRenderer/subscriberCountText/runs"),
+            );
+            page.description = join_runs(hdr.pointer("/description/runs"));
+            let hdr_avatar = extract_best_thumbnail(hdr);
+            if !hdr_avatar.is_empty() {
+                page.avatar_url = hdr_avatar;
+            }
+        }
+
+        if let Some(sections) = json
+            .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+            .and_then(Value::as_array)
+        {
+            let mut seen_tracks = HashSet::new();
+            let mut seen_videos = HashSet::new();
+            let mut seen_albums = HashSet::new();
+            let mut seen_singles = HashSet::new();
+            let mut seen_featured = HashSet::new();
+
+            for sec in sections {
+                if let Some(shelf) = sec.get("musicShelfRenderer") {
+                    collect_tracks(shelf, &mut page.top_songs, &mut seen_tracks, 15);
+                }
+                if let Some(carousel) = sec.get("musicCarouselShelfRenderer") {
+                    let title = join_runs(
+                        carousel.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title/runs"),
+                    )
+                    .to_ascii_lowercase();
+                    if let Some(contents) = carousel.get("contents") {
+                        if title.contains("album") {
+                            collect_playlists(contents, &mut page.albums, &mut seen_albums, 12);
+                        } else if title.contains("single") {
+                            collect_playlists(contents, &mut page.singles, &mut seen_singles, 12);
+                        } else if title.contains("video") || title.contains("live") {
+                            collect_tracks(contents, &mut page.videos, &mut seen_videos, 12);
+                        } else if title.contains("featured") || title.contains("playlist") {
+                            collect_playlists(
+                                contents,
+                                &mut page.featured_on,
+                                &mut seen_featured,
+                                12,
+                            );
+                        } else if title.contains("fans")
+                            || title.contains("similar")
+                            || title.contains("related")
+                        {
+                            collect_artists_from_browse(contents, &mut page.related_artists, 10);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if page.avatar_url.is_empty()
+        && !page.name.is_empty()
+        && let Some(summary) = resolve_artist_summary(client, &page.name)
+    {
+        page.avatar_url = summary.avatar_url;
+    }
+
+    if page.top_songs.len() < 5 && !page.name.is_empty() {
+        if let Ok(found) = search_tracks(&page.name) {
+            let mut seen: HashSet<String> = page.top_songs.iter().map(|t| t.id.clone()).collect();
+            for t in found {
+                if seen.insert(t.id.clone()) {
+                    page.top_songs.push(t);
+                    if page.top_songs.len() >= 15 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fill_missing_durations(client, &mut [&mut page.top_songs, &mut page.videos]);
+
+    if let Ok(mut cache) = artist_cache().lock() {
+        cache.insert(cache_key, page.clone());
+        if !page.id.is_empty() {
+            cache.insert(page.id.clone(), page.clone());
+        }
+    }
+
+    Ok(page)
+}
+
+pub fn fetch_radio_next(
+    seed_id: &str,
+    playlist_id: Option<&str>,
+    continuation: Option<&str>,
+) -> Result<(Vec<TrackItem>, Option<String>), String> {
+    if seed_id.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+
+    let radio_playlist = match playlist_id {
+        Some(pl) if !pl.is_empty() => {
+            let stripped = pl.strip_prefix("VL").unwrap_or(pl);
+            if stripped.starts_with("RD") {
+                stripped.to_string()
+            } else {
+                format!("RDAMPL{stripped}")
+            }
+        }
+        _ => format!("RDAMVM{seed_id}"),
+    };
+
+    let mut body = json!({
+        "context": innertube_context(),
+        "videoId": seed_id,
+        "playlistId": radio_playlist,
+        "isAudioOnly": true,
+        "enablePersistentPlaylistPanel": true,
+        "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
+    });
+
+    let url = match continuation {
+        Some(tok) if !tok.is_empty() => {
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("continuation".to_string(), json!(tok));
+            }
+            format!("{INNERTUBE_BASE}/next?prettyPrint=false&ctoken={tok}&continuation={tok}")
+        }
+        _ => format!("{INNERTUBE_BASE}/next?prettyPrint=false"),
+    };
+
+    let client = Client::builder()
+        .timeout(Duration::from_secs(4))
+        .user_agent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
+             AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        )
+        .build()
+        .map_err(|err| format!("Radio HTTP client error: {err}"))?;
+
+    let mut last_err = String::new();
+    for _ in 0..2 {
+        let mut req = client
+            .post(&url)
+            .header("Origin", "https://music.youtube.com")
+            .header("X-Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("Content-Type", "application/json");
+
+        if let Some((cookie_header, auth_header)) = load_innertube_auth() {
+            req = req
+                .header("Cookie", cookie_header)
+                .header("Authorization", auth_header)
+                .header("X-Goog-AuthUser", "0");
+        }
+
+        match req.json(&body).send() {
+            Ok(res) if res.status().is_success() => {
+                let data = res
+                    .json::<Value>()
+                    .map_err(|err| format!("Radio JSON error: {err}"))?;
+                return Ok(parse_radio_response(&data));
+            }
+            Ok(res) => last_err = format!("Radio HTTP {}", res.status()),
+            Err(err) => last_err = format!("Radio request error: {err}"),
+        }
+    }
+
+    Err(last_err)
+}
+
+pub fn parse_radio_response(res: &Value) -> (Vec<TrackItem>, Option<String>) {
+    let panel = res
+        .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer")
+        .or_else(|| res.pointer("/continuationContents/playlistPanelContinuation"));
+
+    let Some(panel) = panel else {
+        return (Vec::new(), None);
+    };
+
+    let mut tracks = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(items) = panel.get("contents").and_then(Value::as_array) {
+        for item in items {
+            let renderer = item.get("playlistPanelVideoRenderer").or_else(|| {
+                item.pointer(
+                    "/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer",
+                )
+            });
+            let Some(v) = renderer else { continue };
+            let Some(video_id) = v.get("videoId").and_then(Value::as_str) else {
+                continue;
+            };
+            if !seen.insert(video_id.to_string()) {
+                continue;
+            }
+            let title = join_runs(v.pointer("/title/runs"));
+            if title.is_empty() {
+                continue;
+            }
+
+            let byline_parts = split_runs_by_bullet(v.pointer("/longBylineText/runs"));
+            let artist = byline_parts
+                .first()
+                .cloned()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    let short = join_runs(v.pointer("/shortBylineText/runs"));
+                    if short.is_empty() {
+                        String::from("YouTube Music")
+                    } else {
+                        short
+                    }
+                });
+            let album = byline_parts
+                .get(1)
+                .cloned()
+                .filter(|s| !s.chars().all(|c| c.is_ascii_digit()))
+                .unwrap_or_else(|| String::from("Single"));
+
+            let duration_str = join_runs(v.pointer("/lengthText/runs"));
+            let duration = parse_duration_secs(&duration_str);
+            if duration > MAX_SONG_DURATION_SECS {
+                continue;
+            }
+            let duration_label = if duration_str.is_empty() {
+                String::from("—")
+            } else {
+                duration_str
+            };
+
+            let mut cover_url = extract_best_thumbnail(v);
+            if cover_url.is_empty() {
+                cover_url = yt_fallback_thumbnail(video_id);
+            }
+
+            tracks.push(TrackItem {
+                id: video_id.to_string(),
+                title,
+                artist,
+                album,
+                duration,
+                duration_label,
+                cover_url,
+            });
+        }
+    }
+
+    let token = panel
+        .pointer("/continuations/0/nextRadioContinuationData/continuation")
+        .or_else(|| panel.pointer("/continuations/0/nextContinuationData/continuation"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    (tracks, token)
+}
+
+pub fn fetch_lyrics(video_id: &str, title: &str, artist: &str) -> Result<LyricsData, String> {
+    if video_id.is_empty() {
+        return Err("Tidak ada lagu yang sedang diputar".to_string());
+    }
+
+    if let Ok(cache) = lyrics_cache().lock()
+        && let Some(cached) = cache.get(video_id)
+    {
+        return Ok(cached.clone());
+    }
+
+    let client = http_client()?;
+
+    // 1. Coba LRCLIB (mendukung lirik sinkron LRC + plain tanpa API key)
+    if let Some(data) = fetch_lrclib_lyrics(client, video_id, title, artist) {
+        if let Ok(mut cache) = lyrics_cache().lock() {
+            cache.insert(video_id.to_string(), data.clone());
+        }
+        return Ok(data);
+    }
+
+    // 2. Fallback ke lirik resmi YouTube Music (`next` -> `browse MPLYt_...`)
+    if let Some(data) = fetch_ytmusic_lyrics(client, video_id) {
+        if let Ok(mut cache) = lyrics_cache().lock() {
+            cache.insert(video_id.to_string(), data.clone());
+        }
+        return Ok(data);
+    }
+
+    Err("Lirik belum tersedia untuk lagu ini.".to_string())
+}
+
+fn clean_lyrics_query(raw: &str) -> String {
+    let mut out = raw.trim().to_string();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        while let Some(start) = out.find(open) {
+            if let Some(rel_end) = out[start..].find(close) {
+                let inner = out[start + 1..start + rel_end].to_ascii_lowercase();
+                if inner.contains("official")
+                    || inner.contains("video")
+                    || inner.contains("audio")
+                    || inner.contains("lyric")
+                    || inner.contains("feat")
+                    || inner.contains("ft.")
+                {
+                    out.replace_range(start..=start + rel_end, " ");
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parse_lrc_lines(lrc: &str) -> Vec<LyricsLine> {
+    let mut lines = Vec::new();
+    for raw_line in lrc.lines() {
+        let trimmed = raw_line.trim();
+        let Some(rest) = trimmed.strip_prefix('[') else {
+            continue;
+        };
+        let Some((ts, text)) = rest.split_once(']') else {
+            continue;
+        };
+        let Some((min_str, sec_str)) = ts.split_once(':') else {
+            continue;
+        };
+        let (Ok(min), Ok(sec)) = (min_str.parse::<f32>(), sec_str.parse::<f32>()) else {
+            continue;
+        };
+        let body = text.trim();
+        if !body.is_empty() {
+            lines.push(LyricsLine {
+                time_sec: min * 60.0 + sec,
+                text: body.to_string(),
+            });
+        }
+    }
+    lines
+}
+
+fn fetch_lrclib_lyrics(client: &Client, video_id: &str, title: &str, artist: &str) -> Option<LyricsData> {
+    let clean_title = clean_lyrics_query(title);
+    let clean_artist = artist
+        .split(&[',', '&'][..])
+        .next()
+        .unwrap_or(artist)
+        .trim()
+        .to_string();
+
+    if clean_title.is_empty() {
+        return None;
+    }
+
+    let res = client
+        .get("https://lrclib.net/api/get")
+        .query(&[
+            ("track_name", clean_title.as_str()),
+            ("artist_name", clean_artist.as_str()),
+        ])
+        .send()
+        .ok()?;
+
+    if !res.status().is_success() {
+        return None;
+    }
+
+    let data = res.json::<Value>().ok()?;
+    let synced_raw = data
+        .get("syncedLyrics")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let plain = data
+        .get("plainLyrics")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let synced = parse_lrc_lines(synced_raw);
+    if synced.is_empty() && plain.is_empty() {
+        return None;
+    }
+
+    Some(LyricsData {
+        track_id: video_id.to_string(),
+        synced,
+        plain,
+        source: String::from("LRCLIB"),
+    })
+}
+
+fn find_lyrics_browse_id(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(bid) = map.get("browseId").and_then(Value::as_str)
+                && bid.starts_with("MPLYt_")
+            {
+                return Some(bid.to_string());
+            }
+            for child in map.values() {
+                if let Some(found) = find_lyrics_browse_id(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            for child in items {
+                if let Some(found) = find_lyrics_browse_id(child) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn fetch_ytmusic_lyrics(client: &Client, video_id: &str) -> Option<LyricsData> {
+    let next_json = innertube_post(client, "next", json!({ "videoId": video_id })).ok()?;
+    let browse_id = find_lyrics_browse_id(&next_json)?;
+    let lyrics_json = innertube_post(client, "browse", json!({ "browseId": browse_id })).ok()?;
+
+    let shelf = find_object_by_key(&lyrics_json, "musicDescriptionShelfRenderer")?;
+    let plain = join_runs(shelf.pointer("/description/runs"));
+    if plain.is_empty() {
+        return None;
+    }
+
+    let footer = join_runs(shelf.pointer("/footer/runs"));
+    let source = if footer.is_empty() {
+        String::from("YouTube Music")
+    } else {
+        footer
+    };
+
+    Some(LyricsData {
+        track_id: video_id.to_string(),
+        synced: Vec::new(),
+        plain,
+        source,
+    })
 }
 
 /// Mencari lagu di YouTube Music (`POST /youtubei/v1/search`).
@@ -2116,6 +2956,7 @@ fn collect_mood_genre_sections(value: &Value, out: &mut Vec<MoodGenreSection>) {
                             items.push(MoodGenreItem {
                                 title: label,
                                 params,
+                                cover_url: String::new(),
                             });
                         }
                     }
