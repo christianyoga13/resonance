@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod db;
 mod ipc;
+mod radio;
 mod state;
 mod taskbar;
 mod ytmusic;
@@ -27,7 +29,8 @@ use crate::{
     state::AppState,
     taskbar::{TaskbarAction, TaskbarController},
     ytmusic::{
-        AccountData, HomeData, MoodGenreSection, NewReleasesData, PlaylistItem, TrackItem,
+        AccountData, ArtistPageData, HomeData, LyricsData, MoodGenreSection, NewReleasesData,
+        PlaylistItem, TrackItem,
     },
 };
 
@@ -44,7 +47,12 @@ enum UserEvent {
     MoodGenresLoaded(Result<Vec<MoodGenreSection>, String>),
     MoodCategoryLoaded(Result<Vec<PlaylistItem>, String>),
     PodcastsLoaded(Result<Vec<TrackItem>, String>),
+    ArtistsLoaded(Result<Vec<ytmusic::ArtistSection>, String>),
+    ArtistLoaded(Result<ArtistPageData, String>),
+    LyricsLoaded(String, Result<LyricsData, String>),
+    RadioLoaded { req_id: u64, tracks: Vec<TrackItem> },
     CheckLoginCookies,
+    SilentRefreshFailed,
     #[cfg(debug_assertions)]
     ReloadUi,
 }
@@ -53,6 +61,10 @@ const MINI_W: f64 = 420.0;
 const MINI_H: f64 = 130.0;
 const MINI_MIN_W: f64 = 340.0;
 const MINI_MIN_H: f64 = 120.0;
+const MINI_COVER_W: f64 = 300.0;
+const MINI_COVER_H: f64 = 430.0;
+const MINI_COVER_MIN_W: f64 = 260.0;
+const MINI_COVER_MIN_H: f64 = 380.0;
 
 struct SavedWindowGeometry {
     size: PhysicalSize<u32>,
@@ -94,6 +106,10 @@ fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
         ),
         "/pages/library.js" => (
             "ui/pages/library.js",
+            "application/javascript; charset=utf-8",
+        ),
+        "/pages/lyrics.js" => (
+            "ui/pages/lyrics.js",
             "application/javascript; charset=utf-8",
         ),
         "/resonance.png" => ("ui/resonance.png", "image/png"),
@@ -166,6 +182,11 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
             "application/javascript; charset=utf-8",
             include_bytes!("../ui/pages/library.js"),
         ),
+        "/pages/lyrics.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/lyrics.js"),
+        ),
         "/resonance.png" => (200, "image/png", include_bytes!("../ui/resonance.png")),
         _ => (404, "text/plain; charset=utf-8", b"Not Found"),
     };
@@ -181,7 +202,7 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
 fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use std::time::{Duration, SystemTime};
 
-    const WATCHED_FILES: [&str; 10] = [
+    const WATCHED_FILES: [&str; 11] = [
         "ui/index.html",
         "ui/styles.css",
         "ui/app.js",
@@ -192,6 +213,7 @@ fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
         "ui/pages/ai-playlist.js",
         "ui/pages/settings.js",
         "ui/pages/library.js",
+        "ui/pages/lyrics.js",
     ];
 
     fn snapshot_mtimes() -> Vec<Option<SystemTime>> {
@@ -298,6 +320,7 @@ fn compute_initial_window_geometry<T>(
 fn main() -> wry::Result<()> {
     let _ = dotenvy::dotenv();
     std::thread::spawn(ytmusic::prune_audio_cache);
+    std::thread::spawn(db::prune_old_records);
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -433,7 +456,8 @@ fn main() -> wry::Result<()> {
         });
     }
 
-    let mut login_window: Option<(tao::window::Window, wry::WebView)> = None;
+    let mut login_window: Option<(tao::window::Window, wry::WebView, bool)> = None;
+    let mut tried_silent_refresh = false;
     let mut mini_mode = false;
     let mut saved_geometry: Option<SavedWindowGeometry> = None;
 
@@ -448,7 +472,7 @@ fn main() -> wry::Result<()> {
             } => {
                 if window_id == window.id() {
                     *control_flow = ControlFlow::Exit;
-                } else if let Some((ref lw, ref lwv)) = login_window
+                } else if let Some((ref lw, ref lwv, _)) = login_window
                     && window_id == lw.id()
                 {
                     let _ = extract_and_save_login_cookies(lwv);
@@ -463,14 +487,17 @@ fn main() -> wry::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::CheckLoginCookies) => {
-                let logged_in = login_window
+                let (logged_in, was_silent) = login_window
                     .as_ref()
-                    .map(|(_, lwv)| extract_and_save_login_cookies(lwv))
-                    .unwrap_or(false);
+                    .map(|(_, lwv, silent)| (extract_and_save_login_cookies(lwv), *silent))
+                    .unwrap_or((false, false));
 
                 if logged_in {
                     login_window = None;
-                    window.set_focus();
+                    if !was_silent {
+                        tried_silent_refresh = false;
+                        window.set_focus();
+                    }
                     app_state.sync_cookies_status(
                         true,
                         ytmusic::app_config_dir().to_string_lossy().to_string(),
@@ -491,13 +518,71 @@ fn main() -> wry::Result<()> {
                         let res = ytmusic::fetch_home_data();
                         let _ = home_proxy.send_event(UserEvent::TracksLoaded(res));
                     });
+                } else if was_silent {
+                    let _ = bg_proxy.send_event(UserEvent::SilentRefreshFailed);
+                }
+            }
+            Event::UserEvent(UserEvent::SilentRefreshFailed) => {
+                if matches!(login_window, Some((_, _, true))) {
+                    login_window = None;
+                }
+                ytmusic::clear_cookies_file();
+                app_state.sync_cookies_status(
+                    false,
+                    ytmusic::app_config_dir().to_string_lossy().to_string(),
+                );
+                app_state.handle = String::from("Sesi habis — Sign in lagi");
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
                 }
             }
             Event::UserEvent(UserEvent::AccountLoaded(result)) => {
                 match result {
                     Ok(data) => {
+                        tried_silent_refresh = false;
                         app_state.set_account_data(data.profile, data.playlists);
                         ytmusic::save_state_cache(&app_state.to_cache_snapshot());
+                    }
+                    Err(err) if err == "SESSION_EXPIRED" || err.contains("HTTP 401") => {
+                        // Refresh cookies diam-diam lewat profil WebView2 yang sudah login
+                        // sebelum menganggap sesi benar-benar habis.
+                        if !tried_silent_refresh
+                            && login_window.is_none()
+                            && let Ok(lw) = WindowBuilder::new()
+                                .with_title("Resonance Sync")
+                                .with_visible(false)
+                                .with_inner_size(LogicalSize::new(320.0, 320.0))
+                                .build(target)
+                        {
+                            tried_silent_refresh = true;
+                            let sync_proxy = bg_proxy.clone();
+                            if let Ok(lwv) = WebViewBuilder::new()
+                                .with_url("https://music.youtube.com/")
+                                .with_on_page_load_handler(move |load_event, url| {
+                                    if matches!(load_event, PageLoadEvent::Finished) {
+                                        if url.starts_with("https://music.youtube.com") {
+                                            let _ = sync_proxy
+                                                .send_event(UserEvent::CheckLoginCookies);
+                                        } else if url.starts_with("https://accounts.google.com") {
+                                            let _ = sync_proxy
+                                                .send_event(UserEvent::SilentRefreshFailed);
+                                        }
+                                    }
+                                })
+                                .build(&lw)
+                            {
+                                login_window = Some((lw, lwv, true));
+                                return;
+                            }
+                        }
+
+                        eprintln!("Sesi YouTube Music kedaluwarsa, membersihkan cookies lama.");
+                        ytmusic::clear_cookies_file();
+                        app_state.sync_cookies_status(
+                            false,
+                            ytmusic::app_config_dir().to_string_lossy().to_string(),
+                        );
+                        app_state.handle = String::from("Sesi habis — Sign in lagi");
                     }
                     Err(err) => eprintln!("Account fetch error: {err}"),
                 }
@@ -628,6 +713,45 @@ fn main() -> wry::Result<()> {
                     let _ = webview.evaluate_script(&script);
                 }
             }
+            Event::UserEvent(UserEvent::ArtistsLoaded(result)) => {
+                match result {
+                    Ok(sections) => app_state.set_artists_loaded(sections),
+                    Err(err) => {
+                        eprintln!("YouTube Music Artists error: {err}");
+                        app_state.set_artists_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::ArtistLoaded(result)) => {
+                match result {
+                    Ok(page) => app_state.set_artist_loaded(page),
+                    Err(err) => {
+                        eprintln!("YouTube Music Artist error: {err}");
+                        app_state.set_artist_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::LyricsLoaded(track_id, result)) => {
+                match result {
+                    Ok(data) => app_state.set_lyrics_loaded(data),
+                    Err(err) => app_state.set_lyrics_error(&track_id, err),
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::RadioLoaded { req_id, tracks }) => {
+                if let Ok(json) = serde_json::to_string(&tracks) {
+                    let script = format!("window.onRadioLoaded && window.onRadioLoaded({req_id}, {json});");
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
             Event::UserEvent(UserEvent::TaskbarCommand(action)) => {
                 let name = match action {
                     TaskbarAction::Prev => "prev",
@@ -748,6 +872,72 @@ fn main() -> wry::Result<()> {
                             let _ = thread_proxy.send_event(UserEvent::PodcastsLoaded(res));
                         });
                     }
+                    Ok(IpcOutcome::FetchArtists { names, force }) => {
+                        if !app_state.is_loading_artists || force {
+                            app_state.set_artists_loading();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = ytmusic::fetch_artists_directory(&names, force);
+                                let _ = thread_proxy.send_event(UserEvent::ArtistsLoaded(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::FetchArtist { name, id }) => {
+                        app_state.set_artist_loading(name.clone());
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = ytmusic::fetch_artist_page(&name, id.as_deref());
+                            let _ = thread_proxy.send_event(UserEvent::ArtistLoaded(res));
+                        });
+                    }
+                    Ok(IpcOutcome::FetchLyrics { id, title, artist }) => {
+                        app_state.set_lyrics_loading(id.clone());
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = ytmusic::fetch_lyrics(&id, &title, &artist);
+                            let _ = thread_proxy.send_event(UserEvent::LyricsLoaded(id, res));
+                        });
+                    }
+                    Ok(IpcOutcome::FetchRadio { req_id, req }) => {
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let tracks = radio::build_radio_queue(&req);
+                            let _ = thread_proxy.send_event(UserEvent::RadioLoaded { req_id, tracks });
+                        });
+                    }
+                    Ok(IpcOutcome::RecordPlayEvent {
+                        track,
+                        source,
+                        started_at,
+                        listened_s,
+                        duration_s,
+                        end_reason,
+                    }) => {
+                        std::thread::spawn(move || {
+                            if let Err(err) = db::record_play_event(
+                                &track,
+                                &source,
+                                started_at,
+                                listened_s,
+                                duration_s,
+                                &end_reason,
+                            ) {
+                                eprintln!("SQLite play_event error: {err}");
+                            }
+                        });
+                    }
                     Ok(IpcOutcome::GenerateAiPlaylist { prompt, count }) => {
                         if !app_state.is_generating_ai {
                             app_state.set_ai_generating();
@@ -786,9 +976,15 @@ fn main() -> wry::Result<()> {
                         std::thread::spawn(ytmusic::clear_audio_cache);
                     }
                     Ok(IpcOutcome::OpenLoginWindow) => {
-                        if let Some((ref lw, _)) = login_window {
-                            lw.set_focus();
-                        } else if let Ok(lw) = WindowBuilder::new()
+                        if let Some((ref lw, _, silent)) = login_window {
+                            if silent {
+                                login_window = None;
+                            } else {
+                                lw.set_focus();
+                            }
+                        }
+                        if login_window.is_none()
+                            && let Ok(lw) = WindowBuilder::new()
                             .with_title("Sign in — YouTube Music")
                             .with_window_icon(load_window_icon())
                             .with_inner_size(LogicalSize::new(500.0, 660.0))
@@ -808,7 +1004,7 @@ fn main() -> wry::Result<()> {
                                 })
                                 .build(&lw)
                             {
-                                login_window = Some((lw, lwv));
+                                login_window = Some((lw, lwv, false));
                             }
                         }
                     }
@@ -840,7 +1036,17 @@ fn main() -> wry::Result<()> {
                             window.set_maximized(!window.is_maximized());
                         }
                     }
-                    Ok(IpcOutcome::SetMiniPlayer { enabled, pinned }) => {
+                    Ok(IpcOutcome::SetMiniPlayer {
+                        enabled,
+                        pinned,
+                        style,
+                    }) => {
+                        let (target_w, target_h, min_w, min_h) = if style == "cover" {
+                            (MINI_COVER_W, MINI_COVER_H, MINI_COVER_MIN_W, MINI_COVER_MIN_H)
+                        } else {
+                            (MINI_W, MINI_H, MINI_MIN_W, MINI_MIN_H)
+                        };
+
                         if enabled && !mini_mode {
                             mini_mode = true;
                             let was_maximized = window.is_maximized();
@@ -853,21 +1059,45 @@ fn main() -> wry::Result<()> {
                                 maximized: was_maximized,
                             });
 
-                            window.set_min_inner_size(Some(LogicalSize::new(MINI_MIN_W, MINI_MIN_H)));
-                            window.set_inner_size(LogicalSize::new(MINI_W, MINI_H));
+                            window.set_min_inner_size(Some(LogicalSize::new(min_w, min_h)));
+                            window.set_inner_size(LogicalSize::new(target_w, target_h));
 
                             if let Some(monitor) = window.current_monitor() {
                                 let scale = window.scale_factor();
                                 let mp = monitor.position();
                                 let ms = monitor.size();
-                                let w = (MINI_W * scale).round() as i32;
-                                let h = (MINI_H * scale).round() as i32;
+                                let w = (target_w * scale).round() as i32;
+                                let h = (target_h * scale).round() as i32;
                                 let margin = (24.0 * scale).round() as i32;
                                 let taskbar = (56.0 * scale).round() as i32;
                                 window.set_outer_position(PhysicalPosition::new(
                                     mp.x + ms.width as i32 - w - margin,
                                     mp.y + ms.height as i32 - h - margin - taskbar,
                                 ));
+                            }
+                            window.set_always_on_top(pinned);
+                        } else if enabled && mini_mode {
+                            let old_size = window.inner_size();
+                            let old_pos = window.outer_position().ok();
+                            let scale = window.scale_factor();
+                            let new_w = (target_w * scale).round() as i32;
+                            let new_h = (target_h * scale).round() as i32;
+
+                            window.set_min_inner_size(Some(LogicalSize::new(min_w, min_h)));
+                            window.set_inner_size(LogicalSize::new(target_w, target_h));
+
+                            if let Some(pos) = old_pos {
+                                let dx = old_size.width as i32 - new_w;
+                                let dy = old_size.height as i32 - new_h;
+                                let mut nx = pos.x + dx;
+                                let mut ny = pos.y + dy;
+                                if let Some(monitor) = window.current_monitor() {
+                                    let mp = monitor.position();
+                                    let ms = monitor.size();
+                                    nx = nx.clamp(mp.x, mp.x + ms.width as i32 - new_w);
+                                    ny = ny.clamp(mp.y, mp.y + ms.height as i32 - new_h);
+                                }
+                                window.set_outer_position(PhysicalPosition::new(nx, ny));
                             }
                             window.set_always_on_top(pinned);
                         } else if !enabled && mini_mode {
