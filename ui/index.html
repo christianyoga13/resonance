@@ -63,6 +63,9 @@
               <span class="user-name">Guest</span>
               <span class="user-role">Sign in</span>
             </div>
+            <button class="user-settings-btn" id="btn-open-settings" title="Settings" aria-label="Settings">
+              <i data-lucide="settings"></i>
+            </button>
           </div>
         </div>
       </aside>
@@ -115,6 +118,9 @@
 
             <div class="player-center">
               <div class="player-buttons">
+                <button class="player-icon-btn" id="player-shuffle" title="Acak: Mati">
+                  <i data-lucide="shuffle"></i>
+                </button>
                 <button class="player-icon-btn" id="player-prev" title="Sebelumnya">
                   <i data-lucide="skip-back"></i>
                 </button>
@@ -123,6 +129,9 @@
                 </button>
                 <button class="player-icon-btn" id="player-next" title="Berikutnya">
                   <i data-lucide="skip-forward"></i>
+                </button>
+                <button class="player-icon-btn" id="player-repeat" title="Ulangi: Semua">
+                  <i data-lucide="repeat"></i>
                 </button>
               </div>
               <div class="player-progress">
@@ -151,6 +160,7 @@
   <script src="pages/discover.js"></script>
   <script src="pages/new-releases.js"></script>
   <script src="pages/ai-playlist.js"></script>
+  <script src="pages/settings.js"></script>
   <script src="player.js"></script>
   <script src="app.js"></script>
 </body>
