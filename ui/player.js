@@ -238,6 +238,19 @@
     `;
     if (window.lucide) window.lucide.createIcons();
     highlightActiveTrack();
+
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.title || "Untitled",
+          artist: track.artist || "YouTube Music",
+          album: track.album || "",
+          artwork: track.cover_url ? [{ src: track.cover_url, sizes: "300x300", type: "image/jpeg" }] : [],
+        });
+      } catch (_) {
+        // Abaikan jika MediaMetadata tidak didukung
+      }
+    }
   }
 
   function startAudioForCurrentTrack(resumeAtSeconds, isRetry = false) {
@@ -442,9 +455,15 @@
     if (currentTrack) artistEl.textContent = currentTrack.artist || "YouTube Music";
     setButtonIcon(playBtn, "pause");
   });
-  audio?.addEventListener("play", () => setButtonIcon(playBtn, "pause"));
+  audio?.addEventListener("play", () => {
+    setButtonIcon(playBtn, "pause");
+    window.sendToRust?.({ action: "playback_state", is_playing: true });
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+  });
   audio?.addEventListener("pause", () => {
     setButtonIcon(playBtn, "play");
+    window.sendToRust?.({ action: "playback_state", is_playing: false });
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     savePlaybackState(true);
   });
   audio?.addEventListener("error", () => {
@@ -604,6 +623,32 @@
 
       setTimeout(() => prefetchTrack(currentTrack.id), 300);
     } catch (_) {}
+  }
+
+  // Callback dari Windows Taskbar Thumbnail Toolbar (hover icon di taskbar)
+  window.onTaskbarMediaAction = function (action) {
+    if (action === "prev") {
+      prevBtn?.click();
+    } else if (action === "next") {
+      nextBtn?.click();
+    } else if (action === "play_pause") {
+      playBtn?.click();
+    }
+  };
+
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler("play", () => {
+        if (audio?.paused) playBtn?.click();
+      });
+      navigator.mediaSession.setActionHandler("pause", () => {
+        if (audio && !audio.paused) playBtn?.click();
+      });
+      navigator.mediaSession.setActionHandler("previoustrack", () => prevBtn?.click());
+      navigator.mediaSession.setActionHandler("nexttrack", () => nextBtn?.click());
+    } catch (_) {
+      // Abaikan jika handler tertentu tidak didukung
+    }
   }
 
   restoreLastPlayback();

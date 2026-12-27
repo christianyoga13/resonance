@@ -3,10 +3,13 @@
 mod ai;
 mod ipc;
 mod state;
+mod taskbar;
 mod ytmusic;
 
 use std::borrow::Cow;
 
+#[cfg(target_os = "windows")]
+use tao::platform::windows::WindowExtWindows;
 use tao::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
@@ -22,6 +25,7 @@ use crate::{
     ai::AiPlaylist,
     ipc::IpcOutcome,
     state::AppState,
+    taskbar::{TaskbarAction, TaskbarController},
     ytmusic::{
         AccountData, HomeData, MoodGenreSection, NewReleasesData, PlaylistItem, TrackItem,
     },
@@ -30,6 +34,7 @@ use crate::{
 #[derive(Debug)]
 enum UserEvent {
     IpcMessage(String),
+    TaskbarCommand(TaskbarAction),
     AccountLoaded(Result<AccountData, String>),
     PlaylistLoaded(Result<Vec<TrackItem>, String>),
     AiPlaylistGenerated(Result<AiPlaylist, String>),
@@ -314,6 +319,13 @@ fn main() -> wry::Result<()> {
     let window = win_builder
         .build(&event_loop)
         .expect("gagal membuat window");
+
+    // Pasang tombol Previous / Play-Pause / Next pada hover preview Taskbar Windows
+    #[cfg(target_os = "windows")]
+    let taskbar_ctrl =
+        TaskbarController::attach(window.hwnd(), bg_proxy.clone(), UserEvent::TaskbarCommand);
+    #[cfg(not(target_os = "windows"))]
+    let taskbar_ctrl: Option<TaskbarController> = None;
 
     let webview = WebViewBuilder::new()
         .with_background_color((27, 36, 51, 255))
@@ -616,6 +628,15 @@ fn main() -> wry::Result<()> {
                     let _ = webview.evaluate_script(&script);
                 }
             }
+            Event::UserEvent(UserEvent::TaskbarCommand(action)) => {
+                let name = match action {
+                    TaskbarAction::Prev => "prev",
+                    TaskbarAction::PlayPause => "play_pause",
+                    TaskbarAction::Next => "next",
+                };
+                let script = format!("window.onTaskbarMediaAction && window.onTaskbarMediaAction('{name}');");
+                let _ = webview.evaluate_script(&script);
+            }
             Event::UserEvent(UserEvent::IpcMessage(raw_json)) => {
                 match ipc::handle_message(&raw_json, &mut app_state) {
                     Ok(IpcOutcome::EvalScript(script)) => {
@@ -867,6 +888,11 @@ fn main() -> wry::Result<()> {
                     Ok(IpcOutcome::SetAlwaysOnTop(pinned)) => {
                         if mini_mode {
                             window.set_always_on_top(pinned);
+                        }
+                    }
+                    Ok(IpcOutcome::UpdatePlaybackState(is_playing)) => {
+                        if let Some(ref tb) = taskbar_ctrl {
+                            tb.set_playing(is_playing);
                         }
                     }
                     Ok(IpcOutcome::CloseWindow) => {

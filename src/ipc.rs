@@ -26,6 +26,7 @@ pub enum IpcCommand {
     ToggleMaximize,
     SetMiniPlayer { enabled: bool, pinned: bool },
     SetAlwaysOnTop { pinned: bool },
+    PlaybackState { is_playing: bool },
     Close,
 }
 
@@ -51,6 +52,7 @@ pub enum IpcOutcome {
     ToggleMaximizeWindow,
     SetMiniPlayer { enabled: bool, pinned: bool },
     SetAlwaysOnTop(bool),
+    UpdatePlaybackState(bool),
     CloseWindow,
 }
 
@@ -86,6 +88,7 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
             Ok(IpcOutcome::SetMiniPlayer { enabled, pinned })
         }
         IpcCommand::SetAlwaysOnTop { pinned } => Ok(IpcOutcome::SetAlwaysOnTop(pinned)),
+        IpcCommand::PlaybackState { is_playing } => Ok(IpcOutcome::UpdatePlaybackState(is_playing)),
         IpcCommand::Close => Ok(IpcOutcome::CloseWindow),
     }
 }
