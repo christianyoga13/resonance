@@ -1,4 +1,3 @@
-// Komponen halaman Discover: pencarian lagu & browse Moods/Genres resmi YouTube Music
 (function () {
   let resultsEl = null;
   let debounceTimer = null;

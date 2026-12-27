@@ -1,4 +1,3 @@
-// Halaman AI Playlist / Queue Generator berbasis Gemini API + YouTube Music
 (function () {
   const QUICK_PROMPTS = [
     "Lagu santai buat ngoding malam hari",

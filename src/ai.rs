@@ -11,7 +11,6 @@ use crate::ytmusic::{self, TrackItem};
 
 const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
-/// Playlist yang dibuat otomatis oleh Gemini AI dan disimpan lokal di `%APPDATA%\Resonance\ai_playlists.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiPlaylist {
     pub id: String,
@@ -49,8 +48,6 @@ pub fn save_ai_playlists(playlists: &[AiPlaylist]) {
     }
 }
 
-/// Memanggil Gemini API untuk merancang daftar lagu berdasarkan prompt mood/vibe,
-/// lalu mencocokkan setiap lagu ke katalog YouTube Music agar langsung bisa diputar.
 pub fn generate_playlist(prompt: &str, count: usize) -> Result<AiPlaylist, String> {
     let trimmed = prompt.trim();
     if trimmed.is_empty() {

@@ -1,14 +1,11 @@
-// 1. Arah JS -> Rust: kirim pesan JSON lewat window.ipc.postMessage
 function sendToRust(payload) {
   window.ipc.postMessage(JSON.stringify(payload));
 }
 window.sendToRust = sendToRust;
 
-// Cache state terbaru di sisi JS
 window.__appState = null;
 window.currentPage = "Home";
 
-// 2. Arah Rust -> JS: Rust akan memanggil fungsi global ini lewat evaluate_script
 window.onRustMessage = function (state) {
   window.__appState = state;
 
@@ -75,7 +72,6 @@ function renderPlaylistArtwork(coverUrl, tracks, sizeClass, fallbackIcon) {
     `;
   }
 
-  // Ambil maksimal 4 cover unik dari lagu di dalam playlist untuk grid kolase 2x2
   const covers = [];
   const seen = new Set();
   if (Array.isArray(tracks)) {
@@ -260,7 +256,6 @@ document.addEventListener("click", (event) => {
   sendToRust({ action: "load_playlist", id, title });
 });
 
-// Klik logo Gemini di titlebar (samping min/max/close) untuk membuka AI Playlist Generator
 const geminiBtn = document.getElementById("btn-open-ai");
 
 function syncGeminiButtonState() {
@@ -275,7 +270,6 @@ geminiBtn?.addEventListener("click", () => {
   }
 });
 
-// Tombol `+` di samping `Playlist` disiapkan khusus untuk membuat playlist manual
 document.getElementById("btn-add-playlist")?.addEventListener("click", () => {
   window.currentPage = "Create Playlist";
   syncGeminiButtonState();
@@ -289,7 +283,7 @@ document.getElementById("btn-add-playlist")?.addEventListener("click", () => {
   }
 });
 
-// Kontrol window (karena decorations: false)
+// Custom window drag/controls (decorations: false)
 document.addEventListener("mousedown", (event) => {
   if (
     event.button === 0 &&
@@ -310,7 +304,6 @@ document.addEventListener("dblclick", (event) => {
   }
 });
 
-// Mini Player: jendela yang sama diperkecil (audio tetap jalan), opsional selalu di atas
 const PIN_KEY = "resonance:mini_pinned";
 const btnMini = document.getElementById("btn-mini");
 const btnPin = document.getElementById("btn-pin");
@@ -330,7 +323,6 @@ function syncMiniButtons() {
 function setMiniMode(enabled) {
   document.body.classList.toggle("mini", enabled);
   document.documentElement.classList.toggle("mini", enabled);
-  // Di mode mini seluruh kartu bisa dipakai untuk menggeser jendela
   document.querySelector(".player-bar")?.toggleAttribute("data-drag-region", enabled);
   syncMiniButtons();
   sendToRust({ action: "set_mini_player", enabled, pinned: isPinned() });
@@ -369,7 +361,6 @@ document.getElementById("btn-close")?.addEventListener("click", () => {
   sendToRust({ action: "close" });
 });
 
-// Menu akun (Sign in / Sign out opsional) di pojok kiri bawah sidebar
 const userBtn = document.getElementById("sidebar-user-btn");
 const accountMenu = document.getElementById("account-menu");
 
@@ -396,7 +387,6 @@ document.getElementById("btn-account-logout")?.addEventListener("click", () => {
   sendToRust({ action: "sign_out" });
 });
 
-// Navigasi halaman sidebar
 const contentEl = document.querySelector(".content");
 
 function showPage(label) {
@@ -425,13 +415,10 @@ document.querySelectorAll(".menu-item").forEach((item) => {
   });
 });
 
-// Tampilkan halaman Home saat pertama kali dibuka
 showPage("Home");
 
-// Render ikon Lucide jika script berhasil dimuat
 if (window.lucide) {
   window.lucide.createIcons();
 }
 
-// Minta snapshot state awal (sudah termasuk cache lokal + preload paralel dari main.rs)
 sendToRust({ action: "get_state" });

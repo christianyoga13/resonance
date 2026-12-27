@@ -5,7 +5,6 @@ use crate::ytmusic::{
     AccountProfile, CachedSnapshot, HomeSection, MoodGenreSection, PlaylistItem, TrackItem,
 };
 
-/// State aplikasi yang disimpan di sisi Rust dan dikirim ke UI lewat IPC.
 #[derive(Debug, Clone, Serialize)]
 pub struct AppState {
     pub name: String,

@@ -22,7 +22,7 @@ const INNERTUBE_BASE: &str = "https://music.youtube.com/youtubei/v1";
 const YT_PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const SONGS_FILTER_PARAM: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
 const MAX_SONG_DURATION_SECS: f32 = 10.0 * 60.0;
-const CHUNK_READ_BYTES: u64 = 256 * 1024; // 256 KB per Range chunk agar audio mulai secepat mungkin
+const CHUNK_READ_BYTES: u64 = 256 * 1024;
 const MAX_CACHED_AUDIO_FILES: usize = 40;
 const UNPLAYABLE_TTL: Duration = Duration::from_secs(10 * 60);
 const DIRECT_STREAM_TTL: Duration = Duration::from_secs(20 * 60);
@@ -34,30 +34,18 @@ struct DirectStreamEntry {
     created_at: Instant,
 }
 
-/// Cache URL stream langsung hasil InnerTube `/player` (tanpa yt-dlp) agar seek & chunk berikutnya instan.
 static DIRECT_STREAM_CACHE: OnceLock<Mutex<HashMap<String, DirectStreamEntry>>> = OnceLock::new();
 
 fn direct_stream_cache() -> &'static Mutex<HashMap<String, DirectStreamEntry>> {
     DIRECT_STREAM_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Lock per-video agar jika `<audio>` mengirim beberapa request sekaligus, `yt-dlp` hanya jalan 1x.
+// Per-video lock so concurrent <audio> range requests only spawn one yt-dlp download.
 static DOWNLOAD_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-
-/// Mengingat video yang gagal permanen (mis. private/dihapus/age-gated) selama 10 menit
-/// mengikuti pola `StreamResolver.UNPLAYABLE_TTL_MS` di BitChord-PC.
 static UNPLAYABLE_CACHE: OnceLock<Mutex<HashMap<String, (String, Instant)>>> = OnceLock::new();
-
-/// Cache playlist yang sudah dibuka di memori agar klik ulang instan (0ms).
 static PLAYLIST_CACHE: OnceLock<Mutex<HashMap<String, Vec<TrackItem>>>> = OnceLock::new();
-
-/// Cache daftar playlist per kategori Mood/Genre (`params` -> playlists).
 static MOOD_CATEGORY_CACHE: OnceLock<Mutex<HashMap<String, Vec<PlaylistItem>>>> = OnceLock::new();
-
-/// Worker tunggal untuk pre-cache audio di background (1 lagu per waktu agar tidak membebani CPU/jaringan).
 static PREFETCH_TX: OnceLock<Mutex<mpsc::Sender<String>>> = OnceLock::new();
-
-/// HTTP client global yang di-reuse (keep-alive & connection pooling).
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
 fn playlist_cache() -> &'static Mutex<HashMap<String, Vec<TrackItem>>> {
@@ -75,7 +63,6 @@ fn prefetch_sender() -> mpsc::Sender<String> {
             let mut seen = HashSet::new();
             while let Ok(video_id) = rx.recv() {
                 if seen.insert(video_id.clone()) {
-                    // Hangatkan URL direct InnerTube (~1 detik) dulu; baru fallback yt-dlp jika perlu.
                     if resolve_direct_stream(&video_id).is_err() {
                         let _ = ensure_cached_audio(&video_id);
                     }
@@ -1232,9 +1219,7 @@ pub fn prefetch_stream_url(video_id: &str) {
     }
 }
 
-// ============================================================================
-// Recursive JSON parser untuk response InnerTube (`WEB_REMIX`)
-// ============================================================================
+// InnerTube WEB_REMIX response parsers
 
 fn collect_tracks(value: &Value, out: &mut Vec<TrackItem>, seen: &mut HashSet<String>, max: usize) {
     if out.len() >= max {

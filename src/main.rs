@@ -25,7 +25,6 @@ use crate::{
     ytmusic::{AccountData, HomeData, MoodGenreSection, PlaylistItem, TrackItem},
 };
 
-/// Event custom yang dikirim dari IPC handler / thread background ke event loop utama.
 #[derive(Debug)]
 enum UserEvent {
     IpcMessage(String),
@@ -42,22 +41,18 @@ enum UserEvent {
     ReloadUi,
 }
 
-/// Ukuran jendela Mini Player (logis) — jendela yang sama diperkecil, audio tetap berjalan.
 const MINI_W: f64 = 420.0;
 const MINI_H: f64 = 130.0;
 const MINI_MIN_W: f64 = 340.0;
 const MINI_MIN_H: f64 = 120.0;
 
-/// Geometri jendela sebelum masuk Mini Player, dipakai untuk mengembalikan tampilan penuh.
 struct SavedWindowGeometry {
     size: PhysicalSize<u32>,
     position: Option<PhysicalPosition<i32>>,
     maximized: bool,
 }
 
-/// Melayani file statis dari folder `ui/` lewat custom protocol `app://`.
-/// - Mode debug (`cargo run`): baca langsung dari disk agar bisa live-reload.
-/// - Mode release (`cargo build --release`): tanam ke `.exe` dengan `include_bytes!`.
+// Debug reads from disk for live-reload; release embeds assets into the binary.
 fn serve_ui_asset(path: &str) -> Response<Cow<'static, [u8]>> {
     #[cfg(debug_assertions)]
     let response = serve_ui_from_disk(path);
@@ -156,7 +151,6 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
         .expect("gagal membangun response aset UI")
 }
 
-/// Memantau perubahan file di folder `ui/` (hanya di mode debug).
 #[cfg(debug_assertions)]
 fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use std::time::{Duration, SystemTime};
@@ -194,7 +188,6 @@ fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     });
 }
 
-/// Memuat icon aplikasi dari `ui/resonance.png` untuk window & taskbar.
 fn load_window_icon() -> Option<Icon> {
     let image = image::load_from_memory(include_bytes!("../ui/resonance.png"))
         .ok()?
@@ -203,7 +196,6 @@ fn load_window_icon() -> Option<Icon> {
     Icon::from_rgba(image.into_raw(), width, height).ok()
 }
 
-/// Mengekstrak cookies sesi YouTube Music dari jendela login; mengembalikan `true` jika sudah login.
 fn extract_and_save_login_cookies(lwv: &wry::WebView) -> bool {
     let Ok(cookies) = lwv.cookies_for_url("https://music.youtube.com") else {
         return false;
@@ -246,8 +238,7 @@ fn extract_and_save_login_cookies(lwv: &wry::WebView) -> bool {
     true
 }
 
-/// Menghitung ukuran & posisi awal jendela secara responsif terhadap resolusi & DPI monitor utama:
-/// ~78% lebar & ~80% tinggi layar logis (dibatasi 960x640 s/d 1440x900) lalu diposisikan di tengah.
+// Scale initial window to ~78%x80% of the primary monitor (clamped 960x640..1440x900) and center it.
 fn compute_initial_window_geometry<T>(
     event_loop: &EventLoop<T>,
 ) -> (LogicalSize<f64>, Option<LogicalPosition<f64>>) {
@@ -277,10 +268,7 @@ fn compute_initial_window_geometry<T>(
 }
 
 fn main() -> wry::Result<()> {
-    // Muat variabel dari `.env` jika ada (mis. untuk persiapan GEMINI_API_KEY nanti)
     let _ = dotenvy::dotenv();
-
-    // Bersihkan cache audio lama di background agar disk tidak penuh
     std::thread::spawn(ytmusic::prune_audio_cache);
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -309,7 +297,6 @@ fn main() -> wry::Result<()> {
         .with_asynchronous_custom_protocol("app".into(), |_webview_id, request, responder| {
             let path = request.uri().path().to_string();
 
-            // Proxy stream audio YouTube Music (mendukung header Range untuk seek).
             if let Some(video_id) = path.strip_prefix("/stream/") {
                 let id = video_id.to_string();
                 let range_header = request
@@ -367,7 +354,6 @@ fn main() -> wry::Result<()> {
         ytmusic::app_config_dir().to_string_lossy().to_string(),
     );
 
-    // 1. Instant Startup: muat cache terakhir & AI playlists dari disk (< 2ms)!
     if let Some(cached) = ytmusic::load_state_cache() {
         app_state.restore_cache(cached);
         for t in app_state.tracks.iter().take(3) {
@@ -377,7 +363,6 @@ fn main() -> wry::Result<()> {
     app_state.ai_playlists = ai::load_ai_playlists();
     app_state.active_ai_playlist = app_state.ai_playlists.first().cloned();
 
-    // 2. Background Revalidate paralel: tarik data segar untuk Akun, Home, & New Releases sekaligus
     if initial_has_cookies {
         let acc_proxy = bg_proxy.clone();
         std::thread::spawn(move || {
@@ -413,10 +398,7 @@ fn main() -> wry::Result<()> {
         });
     }
 
-    // Jendela login opsional untuk Sign in ke YouTube Music (mirip popup login BitChord/Avyra)
     let mut login_window: Option<(tao::window::Window, wry::WebView)> = None;
-
-    // Status Mini Player (jendela diperkecil + opsi selalu di atas)
     let mut mini_mode = false;
     let mut saved_geometry: Option<SavedWindowGeometry> = None;
 
@@ -452,7 +434,6 @@ fn main() -> wry::Result<()> {
                     .unwrap_or(false);
 
                 if logged_in {
-                    // Login berhasil -> tutup popup login, tarik data akun + refresh Home pribadi!
                     login_window = None;
                     window.set_focus();
                     app_state.sync_cookies_status(
@@ -531,7 +512,6 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::TracksLoaded(result)) => {
                 match result {
                     Ok(home) => {
-                        // Pre-cache 3 lagu teratas Home di background (1 per waktu) supaya klik langsung bunyi!
                         for t in home.tracks.iter().take(3) {
                             ytmusic::prefetch_stream_url(&t.id);
                         }
@@ -805,7 +785,6 @@ fn main() -> wry::Result<()> {
                             window.set_min_inner_size(Some(LogicalSize::new(MINI_MIN_W, MINI_MIN_H)));
                             window.set_inner_size(LogicalSize::new(MINI_W, MINI_H));
 
-                            // Letakkan di pojok kanan bawah monitor (di atas taskbar)
                             if let Some(monitor) = window.current_monitor() {
                                 let scale = window.scale_factor();
                                 let mp = monitor.position();

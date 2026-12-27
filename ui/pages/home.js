@@ -1,9 +1,3 @@
-// Komponen halaman Home: terintegrasi dengan YouTube Music InnerTube lewat Rust IPC
-// - Atas: Recently Played (lagu paling sering/baru diputar, carousel 1 baris)
-// - Tengah: Mix For You (AI Mix + YouTube Music Auto Mixes)
-// - Dinamis: Section-section asli dari Home YouTube Music (Listen again, Forgotten favorites,
-//   Recommended albums, Today's Hits, dll.) masing-masing dengan carousel 1 baris
-// - Bawah: Quick Picks (list view lagu rekomendasi)
 (function () {
   const slideIndexes = {};
   let lastContainer = null;
@@ -77,8 +71,6 @@
     `;
   }
 
-  // Recently Played: 1 kartu "lanjutkan" besar (lagu terakhir) + daftar kompak 2 kolom x 3 baris.
-  // Tanpa carousel/dots/badge: ringkas, ada hierarki jelas (1 fokus + daftar pendukung).
   function renderRecentSection(tracks) {
     if (tracks.length === 0) return "";
     const [hero, ...rest] = tracks;
@@ -116,7 +108,6 @@
     `;
   }
 
-  // Baris kompak ala YouTube Music (thumb kecil + judul + artis), disusun 3 kolom
   function renderRowCard(track) {
     const title = escapeHtml(track.title);
     return `
@@ -275,7 +266,6 @@
     const sections = Array.isArray(state?.home_sections) ? state.home_sections : [];
     const skipTitles = new Set(["quick picks", "mixed for you", "mix for you"]);
 
-    // Variasi bentuk bergantian: section lagu -> rows / square, section playlist -> square / large
     let trackKind = 0;
     let playlistKind = 0;
 

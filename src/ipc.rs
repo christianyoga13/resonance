@@ -2,7 +2,6 @@ use serde::Deserialize;
 
 use crate::state::AppState;
 
-/// Perintah yang dikirim dari JavaScript ke Rust dalam bentuk JSON.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum IpcCommand {
@@ -28,8 +27,6 @@ pub enum IpcCommand {
     Close,
 }
 
-/// Hasil pemrosesan IPC: bisa berupa script JS, request API background,
-/// atau aksi window untuk dijalankan oleh `tao` di `main.rs`.
 pub enum IpcOutcome {
     EvalScript(String),
     FetchHomeTracks,
@@ -53,7 +50,6 @@ pub enum IpcOutcome {
     CloseWindow,
 }
 
-/// Memproses pesan JSON mentah dari JS dan memperbarui `AppState`.
 pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome, String> {
     let command: IpcCommand =
         serde_json::from_str(raw_json).map_err(|err| format!("JSON IPC tidak valid: {err}"))?;
@@ -88,7 +84,6 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
     }
 }
 
-/// Mengubah `AppState` menjadi panggilan JavaScript `window.onRustMessage(...)`.
 pub fn build_state_script(state: &AppState) -> Result<String, String> {
     let json = serde_json::to_string(&state.snapshot())
         .map_err(|err| format!("Gagal serialize state: {err}"))?;

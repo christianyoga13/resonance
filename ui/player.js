@@ -1,7 +1,3 @@
-// Player Bar bawah + pemutaran audio lewat proxy Rust `/stream/<track_id>`
-// - Tersembunyi jika user belum pernah memutar lagu sama sekali.
-// - Menyimpan lagu & posisi terakhir ke localStorage agar saat app dibuka ulang
-//   bekas pemutaran terakhir tetap tampil dan langsung bisa di-play.
 (function () {
   const STORAGE_KEY = "resonance:last_playback";
   const HISTORY_KEY = "resonance:play_history";
@@ -60,9 +56,7 @@
 
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch (_) {
-      // Abaikan jika storage tidak tersedia
-    }
+    } catch (_) {}
   }
 
   function prefetchTrack(trackId) {
@@ -137,7 +131,6 @@
       setButtonIcon(playBtn, "play");
     });
 
-    // Prefetch lagu berikutnya supaya tombol Next terasa instan
     if (queue.length > 1) {
       const nextTrack = queue[(currentIndex + 1) % queue.length];
       prefetchTrack(nextTrack?.id);
@@ -189,7 +182,6 @@
       });
     }
 
-    // Urutkan berdasarkan kombinasi frekuensi putar & waktu terakhir diputar
     list.sort((a, b) => {
       const countDiff = (b.play_count || 1) - (a.play_count || 1);
       if (countDiff !== 0) return countDiff;
@@ -198,9 +190,7 @@
 
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
-    } catch (_) {
-      // Abaikan jika storage penuh
-    }
+    } catch (_) {}
   }
 
   window.getRecentTracks = function () {
@@ -216,7 +206,6 @@
     startAudioForCurrentTrack(0);
   }
 
-  // API global agar halaman mana pun bisa memanggil pemutar lagu
   window.playTrackById = function (trackId, sourceList) {
     const state = window.__appState || {};
     let list =
@@ -260,7 +249,6 @@
 
   window.highlightActiveTrack = highlightActiveTrack;
 
-  // Event delegation: klik kartu lagu atau baris lagu di Home / Discover / Playlist / AI Playlist
   document.addEventListener("click", (event) => {
     const cardOrRow = event.target.closest(
       ".song-card[data-track-id], .track-row[data-track-id], .recent-hero[data-track-id], .row-card[data-track-id]"
@@ -272,7 +260,6 @@
   playBtn?.addEventListener("click", () => {
     if (!currentTrack) return;
 
-    // Jika ini lagu terakhir yang dipulihkan dari sesi sebelumnya (belum di-load ke <audio>)
     if (loadedTrackId !== currentTrack.id || !audio.src) {
       startAudioForCurrentTrack(pendingSeekTime);
       return;
@@ -406,8 +393,6 @@
 
   window.addEventListener("beforeunload", () => savePlaybackState(true));
 
-  // Pulihkan bekas lagu terakhir saat app dibuka (kalau pernah memutar lagu sebelumnya).
-  // Jika belum pernah memutar apa-apa, player-dock tetap tersembunyi (`hidden`).
   function restoreLastPlayback() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -435,11 +420,8 @@
         seekBar.value = Math.min(100, (pendingSeekTime / total) * 100);
       }
 
-      // Hangatkan URL stream di background agar saat tombol Play diklik langsung jalan!
       setTimeout(() => prefetchTrack(currentTrack.id), 300);
-    } catch (_) {
-      // Abaikan jika data storage rusak
-    }
+    } catch (_) {}
   }
 
   restoreLastPlayback();

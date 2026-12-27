@@ -1,4 +1,3 @@
-// Komponen halaman New Releases: daftar rilis terbaru dari YouTube Music InnerTube
 (function () {
   const GRADIENTS = [
     "linear-gradient(135deg, #06b6d4, #6366f1)",
