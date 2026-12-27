@@ -2120,6 +2120,7 @@ fn ensure_cached_audio(video_id: &str) -> Result<PathBuf, String> {
 
         cmd.arg(&watch_url);
 
+        #[cfg(target_os = "windows")]
         if let Some(deno_dir) = find_winget_tool_dir("DenoLand.Deno", "deno.exe") {
             let current_path = std::env::var("PATH").unwrap_or_default();
             cmd.env("PATH", format!("{};{}", deno_dir.display(), current_path));
