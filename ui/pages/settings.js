@@ -57,6 +57,15 @@
         : "Off";
       const miniStatus = miniStyle === "cover" ? "Cover Art" : "Compact";
       const accountStatus = state.has_cookies ? state.name || "Signed in" : "Guest";
+      const updatePrefs = window.getUpdatePrefs
+        ? window.getUpdatePrefs()
+        : { autoCheck: true, includeBeta: false };
+      const curVer = `v${state.app_version || "0.1.0"}`;
+      const updateStatus = state.update_info?.update_available
+        ? `Update v${state.update_info.latest_version}`
+        : updatePrefs.includeBeta
+          ? `${curVer} • Beta`
+          : curVer;
 
       const items = [
         {
@@ -86,6 +95,13 @@
           title: "Storage & History",
           desc: "Riwayat putar lokal, cache audio sementara, & sinkronisasi.",
           meta: `${recentCount} riwayat`,
+        },
+        {
+          id: "updates",
+          icon: "download",
+          title: "Updates & Beta Channel",
+          desc: "Periksa pembaruan otomatis, pilih jalur Beta, & izin pasang update.",
+          meta: updateStatus,
         },
         {
           id: "account",
@@ -135,6 +151,7 @@
       playback: "Playback",
       mini: "Mini Player",
       storage: "Storage & History",
+      updates: "Updates",
       account: "Account & About",
     };
 
@@ -397,6 +414,97 @@
       return;
     }
 
+    // ===== SUB-HALAMAN: UPDATES =====
+    if (activeSection === "updates") {
+      const updatePrefs = window.getUpdatePrefs
+        ? window.getUpdatePrefs()
+        : { autoCheck: true, includeBeta: false };
+      const curVer = `v${state.app_version || "0.1.0"}`;
+      const info = state.update_info;
+
+      let statusText = `Versi terpasang saat ini: ${curVer}.`;
+      if (state.is_checking_update) {
+        statusText = "Sedang memeriksa pembaruan dari GitHub Releases...";
+      } else if (state.is_installing_update) {
+        statusText = "Sedang mengunduh file pembaruan...";
+      } else if (state.update_notice) {
+        statusText = state.update_notice;
+      } else if (state.update_error) {
+        statusText = state.update_error;
+      } else if (info?.update_available) {
+        statusText = `Versi baru tersedia: v${info.latest_version}${info.is_prerelease ? " (Beta)" : ""}.`;
+      } else if (info) {
+        statusText = `Resonance sudah memakai versi terbaru (${curVer}).`;
+      }
+
+      container.innerHTML = `
+        ${subHeaderHtml}
+        <div class="settings-sub-body">
+          <section class="settings-card">
+            <div class="settings-row">
+              <div class="settings-info">
+                <div class="settings-label">Check for updates</div>
+                <div class="settings-desc">${escapeHtml(statusText)}</div>
+              </div>
+              <div class="settings-btn-group">
+                ${
+                  info?.update_available
+                    ? `<button type="button" class="playlist-play-btn" id="set-open-update-modal">Update v${escapeHtml(info.latest_version)}</button>`
+                    : ""
+                }
+                <button type="button" class="refresh-btn" id="set-check-updates" ${state.is_checking_update ? "disabled" : ""}>
+                  ${state.is_checking_update ? "Checking..." : "Check Now"}
+                </button>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-info">
+                <div class="settings-label">Beta Mode (Pre-release)</div>
+                <div class="settings-desc">Aktifkan untuk ikut menerima pembaruan versi Beta sebelum rilis stabil.</div>
+              </div>
+              <label class="settings-switch">
+                <input type="checkbox" id="set-update-beta" ${updatePrefs.includeBeta ? "checked" : ""} />
+                <span class="settings-slider"></span>
+              </label>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-info">
+                <div class="settings-label">Auto-check updates on startup</div>
+                <div class="settings-desc">Periksa pembaruan otomatis saat aplikasi dibuka dan selalu minta izin sebelum memasang.</div>
+              </div>
+              <label class="settings-switch">
+                <input type="checkbox" id="set-update-auto" ${updatePrefs.autoCheck ? "checked" : ""} />
+                <span class="settings-slider"></span>
+              </label>
+            </div>
+          </section>
+        </div>
+      `;
+
+      document.getElementById("settings-back-btn")?.addEventListener("click", () => {
+        activeSection = null;
+        window.renderSettingsPage(container, window.__appState || state);
+      });
+      document.getElementById("set-check-updates")?.addEventListener("click", () => {
+        window.triggerUpdateCheck?.();
+      });
+      document.getElementById("set-open-update-modal")?.addEventListener("click", () => {
+        window.openUpdateModal?.(window.__appState || state);
+      });
+      document.getElementById("set-update-beta")?.addEventListener("change", (e) => {
+        window.setUpdatePrefs?.({ includeBeta: e.target.checked });
+        window.triggerUpdateCheck?.();
+      });
+      document.getElementById("set-update-auto")?.addEventListener("change", (e) => {
+        window.setUpdatePrefs?.({ autoCheck: e.target.checked });
+      });
+
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
+
     // ===== SUB-HALAMAN: ACCOUNT & ABOUT =====
     if (activeSection === "account") {
       container.innerHTML = `
@@ -420,7 +528,7 @@
                 <div class="settings-label">Resonance</div>
                 <div class="settings-desc">Desktop Music Player • Tekan Esc untuk keluar dari Mini Player.</div>
               </div>
-              <span class="settings-version">v0.1.0</span>
+              <span class="settings-version">v${escapeHtml(state.app_version || "0.1.0")}</span>
             </div>
           </section>
         </div>

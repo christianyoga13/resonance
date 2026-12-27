@@ -63,6 +63,8 @@ window.onRustMessage = function (state) {
   } else if (window.currentPage === "Lyrics" && window.renderLyricsPage) {
     window.renderLyricsPage(contentEl, state);
   }
+
+  syncUpdateModal(state);
 };
 
 function escapeHtmlApp(text) {
@@ -570,4 +572,134 @@ if (window.lucide) {
   window.lucide.createIcons();
 }
 
+const UPDATE_PREFS_KEY = "resonance:update_prefs";
+let dismissedUpdateTag = null;
+
+function getUpdatePrefs() {
+  try {
+    const raw = localStorage.getItem(UPDATE_PREFS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      autoCheck: parsed.autoCheck !== false,
+      includeBeta: Boolean(parsed.includeBeta),
+    };
+  } catch (_) {
+    return { autoCheck: true, includeBeta: false };
+  }
+}
+
+function setUpdatePrefs(patch) {
+  const next = { ...getUpdatePrefs(), ...(patch || {}) };
+  try {
+    localStorage.setItem(UPDATE_PREFS_KEY, JSON.stringify(next));
+  } catch (_) {}
+  return next;
+}
+
+window.getUpdatePrefs = getUpdatePrefs;
+window.setUpdatePrefs = setUpdatePrefs;
+window.triggerUpdateCheck = function () {
+  const prefs = getUpdatePrefs();
+  sendToRust({ action: "check_updates", include_beta: prefs.includeBeta });
+};
+
+const updateModal = document.getElementById("update-modal");
+const updateModalBadge = document.getElementById("update-modal-badge");
+const updateModalVersion = document.getElementById("update-modal-version");
+const updateModalNotes = document.getElementById("update-modal-notes");
+const updateModalStatus = document.getElementById("update-modal-status");
+const updateModalInstallBtn = document.getElementById("update-modal-install");
+const updateModalLaterBtn = document.getElementById("update-modal-later");
+const updateModalCloseBtn = document.getElementById("update-modal-close");
+const updateModalReleaseBtn = document.getElementById("update-modal-release-link");
+
+function populateUpdateModal(state) {
+  const info = state?.update_info;
+  if (!info || !updateModal) return;
+
+  if (updateModalBadge) updateModalBadge.hidden = !info.is_prerelease;
+  if (updateModalVersion) {
+    updateModalVersion.textContent = `Versi saat ini v${info.current_version} → versi baru v${info.latest_version}. Izinkan Resonance mengunduh & memasang pembaruan ini?`;
+  }
+  if (updateModalNotes) {
+    updateModalNotes.textContent = info.notes || "Pembaruan fitur dan perbaikan stabilitas terbaru.";
+  }
+
+  if (updateModalStatus) {
+    if (state.is_installing_update) {
+      updateModalStatus.hidden = false;
+      updateModalStatus.textContent = "Sedang mengunduh installer pembaruan...";
+    } else if (state.update_notice) {
+      updateModalStatus.hidden = false;
+      updateModalStatus.textContent = state.update_notice;
+    } else if (state.update_error) {
+      updateModalStatus.hidden = false;
+      updateModalStatus.textContent = state.update_error;
+    } else {
+      updateModalStatus.hidden = true;
+      updateModalStatus.textContent = "";
+    }
+  }
+
+  if (updateModalInstallBtn) {
+    updateModalInstallBtn.disabled = Boolean(state.is_installing_update);
+    updateModalInstallBtn.textContent = state.is_installing_update
+      ? "Mengunduh..."
+      : "Update Sekarang";
+  }
+}
+
+function syncUpdateModal(state) {
+  const info = state?.update_info;
+  if (!info || !updateModal) return;
+
+  if (!updateModal.hidden) {
+    populateUpdateModal(state);
+    return;
+  }
+
+  if (info.update_available && info.tag_name && dismissedUpdateTag !== info.tag_name) {
+    populateUpdateModal(state);
+    updateModal.hidden = false;
+    if (window.lucide) window.lucide.createIcons();
+  }
+}
+
+window.openUpdateModal = function (state) {
+  const st = state || window.__appState;
+  if (!st?.update_info || !updateModal) return;
+  dismissedUpdateTag = null;
+  populateUpdateModal(st);
+  updateModal.hidden = false;
+  if (window.lucide) window.lucide.createIcons();
+};
+
+function closeUpdateModal() {
+  if (!updateModal) return;
+  const tag = window.__appState?.update_info?.tag_name;
+  if (tag) dismissedUpdateTag = tag;
+  updateModal.hidden = true;
+}
+
+updateModalLaterBtn?.addEventListener("click", closeUpdateModal);
+updateModalCloseBtn?.addEventListener("click", closeUpdateModal);
+updateModal?.addEventListener("click", (e) => {
+  if (e.target === updateModal) closeUpdateModal();
+});
+
+updateModalReleaseBtn?.addEventListener("click", () => {
+  const url = window.__appState?.update_info?.release_url;
+  if (url) sendToRust({ action: "open_external_url", url });
+});
+
+updateModalInstallBtn?.addEventListener("click", () => {
+  sendToRust({ action: "install_update" });
+});
+
 sendToRust({ action: "get_state" });
+
+setTimeout(() => {
+  if (getUpdatePrefs().autoCheck) {
+    window.triggerUpdateCheck();
+  }
+}, 2500);
