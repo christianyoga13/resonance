@@ -5,6 +5,12 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -354,9 +360,41 @@ pub fn download_and_install_update(info: &UpdateInfo) -> Result<UpdateInstallOut
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
     {
-        Command::new(&target_path)
+        let installed_exe = std::env::var("LOCALAPPDATA")
+            .map(|la| {
+                PathBuf::from(la)
+                    .join("Programs")
+                    .join("Resonance")
+                    .join("resonance.exe")
+            })
+            .ok()
+            .filter(|p| p.exists())
+            .or_else(|| std::env::current_exe().ok())
+            .unwrap_or_else(|| PathBuf::from("resonance.exe"));
+
+        let helper_script = dir.join("resonance-apply-update.cmd");
+        let script_body = format!(
+            "@echo off\r\n\
+             ping -n 2 127.0.0.1 >nul\r\n\
+             \"{}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS\r\n\
+             if exist \"{}\" start \"\" \"{}\"\r\n\
+             del /f /q \"{}\" >nul 2>&1\r\n\
+             del /f /q \"%~f0\" >nul 2>&1\r\n",
+            target_path.display(),
+            installed_exe.display(),
+            installed_exe.display(),
+            target_path.display(),
+        );
+
+        fs::write(&helper_script, script_body)
+            .map_err(|err| format!("Gagal menyiapkan skrip update: {err}"))?;
+
+        Command::new("cmd")
+            .args(["/C", &helper_script.to_string_lossy()])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
-            .map_err(|err| format!("Gagal menjalankan installer: {err}"))?;
+            .map_err(|err| format!("Gagal menjalankan update otomatis: {err}"))?;
+
         return Ok(UpdateInstallOutcome::LaunchedInstaller);
     }
 
