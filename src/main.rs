@@ -39,6 +39,7 @@ use crate::{
 #[derive(Debug)]
 enum UserEvent {
     IpcMessage(String),
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     TaskbarCommand(TaskbarAction),
     AccountLoaded(Result<AccountData, String>),
     PlaylistLoaded(Result<Vec<TrackItem>, String>),

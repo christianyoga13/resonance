@@ -4,6 +4,7 @@
 #[cfg(not(target_os = "windows"))]
 use tao::event_loop::EventLoopProxy;
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Debug, Clone, Copy)]
 pub enum TaskbarAction {
     Prev,
@@ -286,6 +287,7 @@ pub use imp::TaskbarController;
 pub struct TaskbarController;
 
 #[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
 impl TaskbarController {
     pub fn attach<T: 'static>(
         _raw_hwnd: isize,

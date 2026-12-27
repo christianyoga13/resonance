@@ -27,6 +27,7 @@ pub struct UpdateInfo {
 
 #[derive(Debug, Clone)]
 pub enum UpdateInstallOutcome {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     LaunchedInstaller,
     Downloaded { path: String },
     OpenedReleasePage,
