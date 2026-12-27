@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::ai::AiPlaylist;
+use crate::updater::{self, UpdateInfo};
 use crate::ytmusic::{
     AccountProfile, ArtistPageData, ArtistSection, CachedSnapshot, HomeSection, LyricsData,
     MoodGenreSection, PlaylistItem, TrackItem,
@@ -58,6 +59,12 @@ pub struct AppState {
     pub artist_page: Option<ArtistPageData>,
     pub is_loading_artist: bool,
     pub artist_error: Option<String>,
+    pub app_version: String,
+    pub update_info: Option<UpdateInfo>,
+    pub is_checking_update: bool,
+    pub is_installing_update: bool,
+    pub update_error: Option<String>,
+    pub update_notice: Option<String>,
 }
 
 impl Default for AppState {
@@ -113,6 +120,12 @@ impl Default for AppState {
             artist_page: None,
             is_loading_artist: false,
             artist_error: None,
+            app_version: updater::current_version().to_string(),
+            update_info: None,
+            is_checking_update: false,
+            is_installing_update: false,
+            update_error: None,
+            update_notice: None,
         }
     }
 }
@@ -338,6 +351,35 @@ impl AppState {
     pub fn set_artist_error(&mut self, err: String) {
         self.is_loading_artist = false;
         self.artist_error = Some(err);
+    }
+
+    pub fn set_update_checking(&mut self) {
+        self.is_checking_update = true;
+        self.update_error = None;
+        self.update_notice = None;
+    }
+
+    pub fn set_update_checked(&mut self, info: UpdateInfo) {
+        self.update_info = Some(info);
+        self.is_checking_update = false;
+        self.update_error = None;
+    }
+
+    pub fn set_update_error(&mut self, err: String) {
+        self.is_checking_update = false;
+        self.is_installing_update = false;
+        self.update_error = Some(err);
+    }
+
+    pub fn set_update_installing(&mut self) {
+        self.is_installing_update = true;
+        self.update_error = None;
+        self.update_notice = None;
+    }
+
+    pub fn set_update_notice(&mut self, msg: String) {
+        self.is_installing_update = false;
+        self.update_notice = Some(msg);
     }
 
     pub fn restore_cache(&mut self, cache: CachedSnapshot) {

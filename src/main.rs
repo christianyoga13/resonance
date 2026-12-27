@@ -6,6 +6,7 @@ mod ipc;
 mod radio;
 mod state;
 mod taskbar;
+mod updater;
 mod ytmusic;
 
 use std::borrow::Cow;
@@ -28,6 +29,7 @@ use crate::{
     ipc::IpcOutcome,
     state::AppState,
     taskbar::{TaskbarAction, TaskbarController},
+    updater::{UpdateInfo, UpdateInstallOutcome},
     ytmusic::{
         AccountData, ArtistPageData, HomeData, LyricsData, MoodGenreSection, NewReleasesData,
         PlaylistItem, TrackItem,
@@ -51,6 +53,8 @@ enum UserEvent {
     ArtistLoaded(Result<ArtistPageData, String>),
     LyricsLoaded(String, Result<LyricsData, String>),
     RadioLoaded { req_id: u64, tracks: Vec<TrackItem> },
+    UpdateChecked(Result<UpdateInfo, String>),
+    UpdateInstallDone(Result<UpdateInstallOutcome, String>),
     CheckLoginCookies,
     SilentRefreshFailed,
     #[cfg(debug_assertions)]
@@ -770,6 +774,43 @@ fn main() -> wry::Result<()> {
                     let _ = webview.evaluate_script(&script);
                 }
             }
+            Event::UserEvent(UserEvent::UpdateChecked(result)) => {
+                match result {
+                    Ok(info) => app_state.set_update_checked(info),
+                    Err(err) => {
+                        eprintln!("Updater check error: {err}");
+                        app_state.set_update_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::UpdateInstallDone(result)) => {
+                match result {
+                    Ok(UpdateInstallOutcome::LaunchedInstaller) => {
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    Ok(UpdateInstallOutcome::Downloaded { path }) => {
+                        app_state.set_update_notice(format!(
+                            "File update berhasil diunduh ke: {path}"
+                        ));
+                    }
+                    Ok(UpdateInstallOutcome::OpenedReleasePage) => {
+                        app_state.set_update_notice(
+                            "Halaman GitHub Releases dibuka di browser.".to_string(),
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!("Updater install error: {err}");
+                        app_state.set_update_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
             Event::UserEvent(UserEvent::TaskbarCommand(action)) => {
                 let name = match action {
                     TaskbarAction::Prev => "prev",
@@ -992,6 +1033,37 @@ fn main() -> wry::Result<()> {
                     }
                     Ok(IpcOutcome::ClearAudioCache) => {
                         std::thread::spawn(ytmusic::clear_audio_cache);
+                    }
+                    Ok(IpcOutcome::CheckUpdates { include_beta }) => {
+                        if !app_state.is_checking_update {
+                            app_state.set_update_checking();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = updater::check_for_updates(include_beta);
+                                let _ = thread_proxy.send_event(UserEvent::UpdateChecked(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::InstallUpdate) => {
+                        if !app_state.is_installing_update
+                            && let Some(info) = app_state.update_info.clone()
+                        {
+                            app_state.set_update_installing();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = updater::download_and_install_update(&info);
+                                let _ = thread_proxy.send_event(UserEvent::UpdateInstallDone(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::OpenExternalUrl(url)) => {
+                        let _ = updater::open_external_url(&url);
                     }
                     Ok(IpcOutcome::OpenLoginWindow) => {
                         if let Some((ref lw, _, silent)) = login_window {

@@ -177,6 +177,28 @@
     </div>
   </div>
 
+  <div class="update-modal-backdrop" id="update-modal" hidden>
+    <div class="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+      <div class="update-modal-header">
+        <div class="update-modal-title-row">
+          <h2 id="update-modal-title">Pembaruan Tersedia</h2>
+          <span class="update-badge" id="update-modal-badge" hidden>BETA</span>
+        </div>
+        <button type="button" class="win-btn" id="update-modal-close" title="Tutup">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="update-modal-version" id="update-modal-version"></div>
+      <div class="update-modal-notes" id="update-modal-notes"></div>
+      <div class="update-modal-status" id="update-modal-status" hidden></div>
+      <div class="update-modal-actions">
+        <button type="button" class="refresh-btn" id="update-modal-later">Nanti</button>
+        <button type="button" class="refresh-btn" id="update-modal-release-link">Lihat Release</button>
+        <button type="button" class="playlist-play-btn" id="update-modal-install">Update Sekarang</button>
+      </div>
+    </div>
+  </div>
+
   <audio id="audio-player" preload="none"></audio>
 
   <script src="https://unpkg.com/lucide@latest"></script>
