@@ -51,6 +51,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build Resonance release binary
+        env:
+          RESONANCE_VERSION: ${{ steps.meta.outputs.version }}
         run: cargo build --release
 
       - name: Stage release files & bundle yt-dlp.exe
@@ -127,6 +129,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build Resonance release binary
+        env:
+          RESONANCE_VERSION: ${{ steps.meta.outputs.version }}
         run: cargo build --release
 
       - name: Stage Linux files & bundle yt-dlp
