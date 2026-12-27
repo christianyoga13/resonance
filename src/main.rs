@@ -238,6 +238,25 @@ fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     });
 }
 
+fn build_webview_for_window(
+    builder: WebViewBuilder<'_>,
+    window: &tao::window::Window,
+) -> wry::Result<wry::WebView> {
+    #[cfg(target_os = "linux")]
+    {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window
+            .default_vbox()
+            .expect("GTK default vbox tidak ditemukan");
+        builder.build_gtk(vbox)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        builder.build(window)
+    }
+}
+
 fn load_window_icon() -> Option<Icon> {
     let image = image::load_from_memory(include_bytes!("../ui/resonance.png"))
         .ok()?
@@ -350,7 +369,7 @@ fn main() -> wry::Result<()> {
     #[cfg(not(target_os = "windows"))]
     let taskbar_ctrl: Option<TaskbarController> = None;
 
-    let webview = WebViewBuilder::new()
+    let webview_builder = WebViewBuilder::new()
         .with_background_color((27, 36, 51, 255))
         .with_asynchronous_custom_protocol("app".into(), |_webview_id, request, responder| {
             let path = request.uri().path().to_string();
@@ -402,8 +421,8 @@ fn main() -> wry::Result<()> {
         .with_ipc_handler(move |request| {
             let body = request.body().to_string();
             let _ = proxy.send_event(UserEvent::IpcMessage(body));
-        })
-        .build(&window)?;
+        });
+    let webview = build_webview_for_window(webview_builder, &window)?;
 
     let mut app_state = AppState::default();
     let initial_has_cookies = ytmusic::find_cookies_file().is_some();
@@ -556,7 +575,7 @@ fn main() -> wry::Result<()> {
                         {
                             tried_silent_refresh = true;
                             let sync_proxy = bg_proxy.clone();
-                            if let Ok(lwv) = WebViewBuilder::new()
+                            let refresh_builder = WebViewBuilder::new()
                                 .with_url("https://music.youtube.com/")
                                 .with_on_page_load_handler(move |load_event, url| {
                                     if matches!(load_event, PageLoadEvent::Finished) {
@@ -568,9 +587,8 @@ fn main() -> wry::Result<()> {
                                                 .send_event(UserEvent::SilentRefreshFailed);
                                         }
                                     }
-                                })
-                                .build(&lw)
-                            {
+                                });
+                            if let Ok(lwv) = build_webview_for_window(refresh_builder, &lw) {
                                 login_window = Some((lw, lwv, true));
                                 return;
                             }
@@ -991,7 +1009,7 @@ fn main() -> wry::Result<()> {
                             .build(target)
                         {
                             let login_proxy = bg_proxy.clone();
-                            if let Ok(lwv) = WebViewBuilder::new()
+                            let login_builder = WebViewBuilder::new()
                                 .with_url(
                                     "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://music.youtube.com/",
                                 )
@@ -1001,9 +1019,8 @@ fn main() -> wry::Result<()> {
                                     {
                                         let _ = login_proxy.send_event(UserEvent::CheckLoginCookies);
                                     }
-                                })
-                                .build(&lw)
-                            {
+                                });
+                            if let Ok(lwv) = build_webview_for_window(login_builder, &lw) {
                                 login_window = Some((lw, lwv, false));
                             }
                         }
