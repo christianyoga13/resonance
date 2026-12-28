@@ -39,6 +39,11 @@ window.onRustMessage = function (state) {
       : t("account.desc_guest");
   }
 
+  const navNavidrome = document.getElementById("nav-navidrome-item");
+  if (navNavidrome) {
+    navNavidrome.hidden = !state.integrations?.navidrome_connected;
+  }
+
   renderSidebarPlaylists(state);
 
   if (window.currentPage === "Home" && window.updateHomeTracks) {
@@ -63,6 +68,8 @@ window.onRustMessage = function (state) {
     window.renderMadeForYouPage(contentEl, state);
   } else if (window.currentPage === "Lyrics" && window.renderLyricsPage) {
     window.renderLyricsPage(contentEl, state);
+  } else if (window.currentPage === "Navidrome" && window.renderNavidromePage) {
+    window.renderNavidromePage(contentEl, state);
   }
 
   syncUpdateModal(state);
@@ -558,6 +565,16 @@ function showPage(label) {
     }
   } else if (label === "Made For You" && window.renderMadeForYouPage) {
     window.renderMadeForYouPage(contentEl, window.__appState);
+  } else if (label === "Navidrome" && window.renderNavidromePage) {
+    window.resetNavidromeView?.();
+    window.renderNavidromePage(contentEl, window.__appState);
+    const ndHome = window.__appState?.navidrome_home;
+    const hasNd =
+      ndHome &&
+      (ndHome.songs?.length || ndHome.recent_albums?.length || ndHome.playlists?.length);
+    if (!hasNd && !window.__appState?.is_loading_navidrome) {
+      sendToRust({ action: "load_navidrome_home" });
+    }
   } else if (contentEl) {
     contentEl.innerHTML = `<h1 class="title-page">${label}</h1>`;
   }

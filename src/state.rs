@@ -1,6 +1,8 @@
 use serde::Serialize;
 
 use crate::ai::AiPlaylist;
+use crate::integrations::IntegrationsPublicState;
+use crate::navidrome::{NavidromeHomeData, NavidromeSearchData};
 use crate::updater::{self, UpdateInfo};
 use crate::ytmusic::{
     AccountProfile, ArtistPageData, ArtistSection, CachedSnapshot, HomeSection, LyricsData,
@@ -65,6 +67,19 @@ pub struct AppState {
     pub is_installing_update: bool,
     pub update_error: Option<String>,
     pub update_notice: Option<String>,
+    pub integrations: IntegrationsPublicState,
+    pub navidrome_test_status: Option<String>,
+    pub navidrome_test_error: Option<String>,
+    pub is_testing_navidrome: bool,
+    pub navidrome_home: NavidromeHomeData,
+    pub is_loading_navidrome: bool,
+    pub navidrome_error: Option<String>,
+    pub navidrome_collection_title: String,
+    pub navidrome_collection_tracks: Vec<TrackItem>,
+    pub is_loading_navidrome_collection: bool,
+    pub navidrome_search_query: String,
+    pub navidrome_search_results: NavidromeSearchData,
+    pub is_searching_navidrome: bool,
 }
 
 impl Default for AppState {
@@ -126,6 +141,19 @@ impl Default for AppState {
             is_installing_update: false,
             update_error: None,
             update_notice: None,
+            integrations: IntegrationsPublicState::default(),
+            navidrome_test_status: None,
+            navidrome_test_error: None,
+            is_testing_navidrome: false,
+            navidrome_home: NavidromeHomeData::default(),
+            is_loading_navidrome: false,
+            navidrome_error: None,
+            navidrome_collection_title: String::new(),
+            navidrome_collection_tracks: Vec::new(),
+            is_loading_navidrome_collection: false,
+            navidrome_search_query: String::new(),
+            navidrome_search_results: NavidromeSearchData::default(),
+            is_searching_navidrome: false,
         }
     }
 }
@@ -380,6 +408,78 @@ impl AppState {
     pub fn set_update_notice(&mut self, msg: String) {
         self.is_installing_update = false;
         self.update_notice = Some(msg);
+    }
+
+    pub fn set_integrations(&mut self, state: IntegrationsPublicState) {
+        self.integrations = state;
+    }
+
+    pub fn set_navidrome_testing(&mut self) {
+        self.is_testing_navidrome = true;
+        self.navidrome_test_status = None;
+        self.navidrome_test_error = None;
+    }
+
+    pub fn set_navidrome_test_result(&mut self, res: Result<String, String>) {
+        self.is_testing_navidrome = false;
+        match res {
+            Ok(msg) => {
+                self.navidrome_test_status = Some(msg);
+                self.navidrome_test_error = None;
+            }
+            Err(err) => {
+                self.navidrome_test_status = None;
+                self.navidrome_test_error = Some(err);
+            }
+        }
+    }
+
+    pub fn set_navidrome_home_loading(&mut self) {
+        self.is_loading_navidrome = true;
+        self.navidrome_error = None;
+    }
+
+    pub fn set_navidrome_home_loaded(&mut self, data: NavidromeHomeData) {
+        self.navidrome_home = data;
+        self.is_loading_navidrome = false;
+        self.navidrome_error = None;
+    }
+
+    pub fn set_navidrome_home_error(&mut self, err: String) {
+        self.is_loading_navidrome = false;
+        self.navidrome_error = Some(err);
+    }
+
+    pub fn set_navidrome_collection_loading(&mut self, title: String) {
+        self.navidrome_collection_title = title;
+        self.navidrome_collection_tracks.clear();
+        self.is_loading_navidrome_collection = true;
+    }
+
+    pub fn set_navidrome_collection_loaded(&mut self, tracks: Vec<TrackItem>) {
+        self.navidrome_collection_tracks = tracks;
+        self.is_loading_navidrome_collection = false;
+    }
+
+    pub fn set_navidrome_search_loading(&mut self, query: String) {
+        self.navidrome_search_query = query;
+        self.is_searching_navidrome = true;
+    }
+
+    pub fn set_navidrome_search_loaded(&mut self, res: NavidromeSearchData) {
+        self.navidrome_search_results = res;
+        self.is_searching_navidrome = false;
+    }
+
+    pub fn clear_navidrome_data(&mut self) {
+        self.navidrome_home = NavidromeHomeData::default();
+        self.navidrome_collection_title.clear();
+        self.navidrome_collection_tracks.clear();
+        self.navidrome_search_query.clear();
+        self.navidrome_search_results = NavidromeSearchData::default();
+        self.navidrome_test_status = None;
+        self.navidrome_test_error = None;
+        self.navidrome_error = None;
     }
 
     pub fn restore_cache(&mut self, cache: CachedSnapshot) {

@@ -20,6 +20,7 @@ pub struct RadioRequest {
     pub seed_id: String,
     pub playlist_id: Option<String>,
     pub exclude: Vec<String>,
+    pub exclude_titles: Vec<String>,
     pub skips: HashMap<String, u32>,
     pub recent_artists: Vec<String>,
 }
@@ -31,19 +32,53 @@ pub struct Candidate {
 
 pub struct SessionContext {
     pub exclude: HashSet<String>,
+    pub exclude_titles: HashSet<String>,
     pub recent_artists: Vec<String>,
     pub skips: HashMap<String, u32>,
 }
 
+pub fn normalized_title_key_parts(artist: &str, title: &str) -> String {
+    let mut base = title.to_lowercase();
+    for sep in ['(', '[', '{', '|'] {
+        if let Some((head, _)) = base.split_once(sep) {
+            base = head.to_string();
+        }
+    }
+    for marker in [
+        " - official",
+        " - lyric",
+        " - audio",
+        " - video",
+        " - remaster",
+        " - live",
+        " feat.",
+        " ft.",
+    ] {
+        if let Some((head, _)) = base.split_once(marker) {
+            base = head.to_string();
+        }
+    }
+    let clean_title: String = base
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let clean_artist: String = db::normalize_artist_key(artist)
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    format!("{clean_artist}|{clean_title}")
+}
+
 fn normalized_title_key(track: &TrackItem) -> String {
-    let base = track
-        .title
-        .split(['(', '['])
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_lowercase();
-    format!("{}|{base}", db::normalize_artist_key(&track.artist))
+    normalized_title_key_parts(&track.artist, &track.title)
 }
 
 pub fn build_radio_queue(req: &RadioRequest) -> Vec<TrackItem> {
@@ -127,6 +162,7 @@ pub fn build_radio_queue(req: &RadioRequest) -> Vec<TrackItem> {
 
     let mut exclude: HashSet<String> = req.exclude.iter().cloned().collect();
     exclude.insert(req.seed_id.clone());
+    let mut exclude_titles: HashSet<String> = req.exclude_titles.iter().cloned().collect();
 
     let (track_stats, artist_stats, total_plays) = if let Some(ref db_conn) = conn {
         // Pull familiar neighbors from radio_edge for seed + top 10 radio tracks.
@@ -157,8 +193,13 @@ pub fn build_radio_queue(req: &RadioRequest) -> Vec<TrackItem> {
             }
         }
 
-        if let Ok(recent) = db::get_recent_video_ids(db_conn, 30) {
-            exclude.extend(recent);
+        if let Ok(recent_pairs) = db::get_recent_played_pairs(db_conn, 50) {
+            for (vid, title, artist) in recent_pairs {
+                exclude.insert(vid);
+                if !title.is_empty() {
+                    exclude_titles.insert(normalized_title_key_parts(&artist, &title));
+                }
+            }
         }
         if let Ok(disliked) = db::get_disliked_ids(db_conn) {
             exclude.extend(disliked);
@@ -171,6 +212,7 @@ pub fn build_radio_queue(req: &RadioRequest) -> Vec<TrackItem> {
 
     let session = SessionContext {
         exclude,
+        exclude_titles,
         recent_artists: req.recent_artists.clone(),
         skips: req.skips.clone(),
     };
@@ -195,7 +237,7 @@ pub fn rank_candidates(
     total_plays: u32,
     limit: usize,
 ) -> Vec<TrackItem> {
-    let mut seen_titles = HashSet::new();
+    let mut seen_titles: HashSet<String> = session.exclude_titles.clone();
     let mut familiar: Vec<(f64, TrackItem)> = Vec::new();
     let mut discovery: Vec<(f64, TrackItem)> = Vec::new();
 
@@ -384,8 +426,22 @@ mod tests {
         let mut skips = HashMap::new();
         skips.insert("skipped artist".to_string(), 2);
 
+        let mut exclude_titles = HashSet::new();
+        exclude_titles.insert(normalized_title_key_parts("LANY", "Stuck"));
+
+        let mut cands = cands;
+        cands.push(Candidate {
+            track: sample_track("dup_1", "Stuck - Official Audio", "LANY"),
+            radio_rank: Some(7),
+        });
+        cands.push(Candidate {
+            track: sample_track("dup_2", "Stuck [Lyrics]", "LANY"),
+            radio_rank: Some(8),
+        });
+
         let session = SessionContext {
             exclude: HashSet::new(),
+            exclude_titles,
             recent_artists: Vec::new(),
             skips,
         };
@@ -393,9 +449,11 @@ mod tests {
         let ranked = rank_candidates(cands, &Stats::new(), &Stats::new(), &session, 1_750_000_000, 0, 10);
         let ids: Vec<&str> = ranked.iter().map(|t| t.id.as_str()).collect();
 
-        // Skipped artist (>= 2 skips) and duplicate normalized title must be excluded.
+        // Skipped artist (>= 2 skips), in-batch duplicates, and cross-queue duplicate titles must be excluded.
         assert!(!ids.contains(&"s1"));
         assert!(!ids.contains(&"a1_vid"));
+        assert!(!ids.contains(&"dup_1"));
+        assert!(!ids.contains(&"dup_2"));
 
         // Artist A's two tracks must not be adjacent (spaced by at least 3 other artists).
         let pos_a1 = ids.iter().position(|&id| id == "a1").unwrap();

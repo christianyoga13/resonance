@@ -168,6 +168,8 @@
       storage: tr("settings.storage"),
       updates: tr("settings.updates_short"),
       account: tr("settings.account"),
+      navidrome: "Navidrome / Subsonic",
+      discord: "Discord Rich Presence",
     };
 
     const subHeaderHtml = `
@@ -565,16 +567,161 @@
       return;
     }
 
-    // ===== SUB-HALAMAN: ACCOUNT & ABOUT =====
-    if (activeSection === "account") {
+    // ===== SUB-HALAMAN: NAVIDROME CONFIG =====
+    if (activeSection === "navidrome") {
+      const integ = state.integrations || {};
+      const fmt = integ.navidrome_stream_format || "raw";
+      const statusHtml = state.navidrome_test_status
+        ? `<div class="integration-status ok">${escapeHtml(state.navidrome_test_status)}</div>`
+        : state.navidrome_test_error
+          ? `<div class="integration-status err">${escapeHtml(state.navidrome_test_error)}</div>`
+          : "";
+
+      container.innerHTML = `
+        ${subHeaderHtml}
+        <div class="settings-sub-body">
+          <section class="settings-card">
+            <div class="integration-form">
+              <label class="integration-field">
+                <span class="settings-label">${escapeHtml(tr("integ.nd_url"))}</span>
+                <input type="text" id="nd-server-url" class="integration-input" placeholder="https://music.example.com" value="${escapeHtml(integ.navidrome_server_url || "")}" />
+              </label>
+              <label class="integration-field">
+                <span class="settings-label">${escapeHtml(tr("integ.nd_user"))}</span>
+                <input type="text" id="nd-username" class="integration-input" placeholder="username" value="${escapeHtml(integ.navidrome_username || "")}" />
+              </label>
+              <label class="integration-field">
+                <span class="settings-label">${escapeHtml(tr("integ.nd_secret"))}</span>
+                <input type="password" id="nd-secret" class="integration-input" placeholder="${escapeHtml(integ.navidrome_has_secret ? tr("integ.nd_secret_saved") : tr("integ.nd_secret_ph"))}" value="" />
+              </label>
+              <label class="integration-field">
+                <span class="settings-label">${escapeHtml(tr("integ.nd_format"))}</span>
+                <select id="nd-format" class="settings-select" style="width:100%;">
+                  <option value="raw" ${fmt === "raw" ? "selected" : ""}>Original (FLAC / M4A / MP3)</option>
+                  <option value="mp3" ${fmt === "mp3" ? "selected" : ""}>MP3 320 kbps</option>
+                  <option value="opus" ${fmt === "opus" ? "selected" : ""}>Opus 192 kbps</option>
+                </select>
+              </label>
+              ${statusHtml}
+              <div class="integration-actions">
+                <button type="button" class="refresh-btn" id="nd-test-btn" ${state.is_testing_navidrome ? "disabled" : ""}>
+                  ${escapeHtml(state.is_testing_navidrome ? tr("integ.testing") : tr("integ.test_conn"))}
+                </button>
+                <button type="button" class="playlist-play-btn" id="nd-save-btn">
+                  ${escapeHtml(tr("integ.save_connect"))}
+                </button>
+                ${
+                  integ.navidrome_connected
+                    ? `<button type="button" class="refresh-btn" id="nd-disconnect-btn">${escapeHtml(tr("integ.disconnect"))}</button>`
+                    : ""
+                }
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+
+      document.getElementById("settings-back-btn")?.addEventListener("click", () => {
+        activeSection = "account";
+        window.renderSettingsPage(container, window.__appState || state);
+      });
+      document.getElementById("nd-test-btn")?.addEventListener("click", () => {
+        window.sendToRust?.({
+          action: "test_navidrome",
+          server_url: document.getElementById("nd-server-url")?.value || "",
+          username: document.getElementById("nd-username")?.value || "",
+          password_or_key: document.getElementById("nd-secret")?.value || "",
+        });
+      });
+      document.getElementById("nd-save-btn")?.addEventListener("click", () => {
+        window.sendToRust?.({
+          action: "save_navidrome_config",
+          server_url: document.getElementById("nd-server-url")?.value || "",
+          username: document.getElementById("nd-username")?.value || "",
+          password_or_key: document.getElementById("nd-secret")?.value || "",
+          stream_format: document.getElementById("nd-format")?.value || "raw",
+        });
+      });
+      document.getElementById("nd-disconnect-btn")?.addEventListener("click", () => {
+        window.sendToRust?.({ action: "disconnect_navidrome" });
+      });
+
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
+
+    // ===== SUB-HALAMAN: DISCORD CONFIG =====
+    if (activeSection === "discord") {
+      const integ = state.integrations || {};
       container.innerHTML = `
         ${subHeaderHtml}
         <div class="settings-sub-body">
           <section class="settings-card">
             <div class="settings-row">
               <div class="settings-info">
-                <div class="settings-label">${state.has_cookies ? escapeHtml(state.name || "YouTube Account") : escapeHtml(tr("settings.guest_mode"))}</div>
-                <div class="settings-desc">${state.has_cookies ? escapeHtml(state.handle || tr("account.signed_in")) : escapeHtml(tr("settings.guest_desc"))}</div>
+                <div class="settings-label">Discord Rich Presence</div>
+                <div class="settings-desc">${escapeHtml(tr("integ.discord_desc"))}</div>
+              </div>
+              <label class="settings-switch">
+                <input type="checkbox" id="dc-enabled" ${integ.discord_enabled ? "checked" : ""} />
+                <span class="settings-slider"></span>
+              </label>
+            </div>
+            <div class="integration-form" style="margin-top:12px;">
+              <label class="integration-field">
+                <span class="settings-label">${escapeHtml(tr("integ.discord_app_id"))}</span>
+                <input type="text" id="dc-app-id" class="integration-input" placeholder="${escapeHtml(tr("integ.discord_app_id_ph"))}" value="${escapeHtml(integ.discord_custom_app_id || "")}" />
+              </label>
+              <div class="integration-actions">
+                <button type="button" class="playlist-play-btn" id="dc-save-btn">${escapeHtml(tr("integ.save"))}</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+
+      const saveDiscord = () => {
+        window.sendToRust?.({
+          action: "save_discord_config",
+          enabled: Boolean(document.getElementById("dc-enabled")?.checked),
+          custom_app_id: document.getElementById("dc-app-id")?.value || "",
+        });
+      };
+
+      document.getElementById("settings-back-btn")?.addEventListener("click", () => {
+        activeSection = "account";
+        window.renderSettingsPage(container, window.__appState || state);
+      });
+      document.getElementById("dc-enabled")?.addEventListener("change", saveDiscord);
+      document.getElementById("dc-save-btn")?.addEventListener("click", saveDiscord);
+
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
+
+    // ===== SUB-HALAMAN: ACCOUNT & INTEGRATIONS =====
+    if (activeSection === "account") {
+      const integ = state.integrations || { share_yt_history: true, yt_premium_audio: false };
+      const ndStatus = integ.navidrome_connected
+        ? integ.navidrome_username || tr("integ.connected")
+        : tr("integ.not_connected");
+      const dcStatus = integ.discord_enabled
+        ? integ.discord_connected
+          ? tr("integ.connected")
+          : tr("integ.enabled")
+        : tr("integ.not_connected");
+
+      container.innerHTML = `
+        ${subHeaderHtml}
+        <div class="settings-sub-body">
+          <section class="settings-card" style="margin-bottom:16px;">
+            <div class="settings-row">
+              <div class="integ-row-left">
+                <div class="settings-menu-icon"><i data-lucide="play-circle"></i></div>
+                <div class="settings-info">
+                  <div class="settings-label">YouTube Music</div>
+                  <div class="settings-desc">${state.has_cookies ? escapeHtml(state.name || "YouTube Account") : escapeHtml(tr("integ.not_signed_in"))}</div>
+                </div>
               </div>
               ${
                 state.has_cookies
@@ -583,6 +730,73 @@
               }
             </div>
 
+            <button type="button" class="integ-nav-row" id="open-nd-settings">
+              <div class="integ-row-left">
+                <div class="settings-menu-icon"><i data-lucide="server"></i></div>
+                <div class="settings-info">
+                  <div class="settings-label">Navidrome / Subsonic</div>
+                  <div class="settings-desc">${escapeHtml(integ.navidrome_connected ? integ.navidrome_server_url : tr("integ.nd_short_desc"))}</div>
+                </div>
+              </div>
+              <span class="settings-menu-meta">${escapeHtml(ndStatus)}</span>
+              <i data-lucide="chevron-right" class="settings-menu-chevron"></i>
+            </button>
+
+            <div class="settings-row">
+              <div class="integ-row-left">
+                <div class="settings-menu-icon"><i data-lucide="disc-3"></i></div>
+                <div class="settings-info">
+                  <div class="settings-label">Spotify</div>
+                  <div class="settings-desc">${escapeHtml(tr("integ.spotify_soon"))}</div>
+                </div>
+              </div>
+              <span class="settings-menu-meta">${escapeHtml(tr("integ.phase_2"))}</span>
+            </div>
+
+            <button type="button" class="integ-nav-row" id="open-dc-settings">
+              <div class="integ-row-left">
+                <div class="settings-menu-icon"><i data-lucide="gamepad-2"></i></div>
+                <div class="settings-info">
+                  <div class="settings-label">Discord</div>
+                  <div class="settings-desc">${escapeHtml(tr("integ.discord_short_desc"))}</div>
+                </div>
+              </div>
+              <span class="settings-menu-meta">${escapeHtml(dcStatus)}</span>
+              <i data-lucide="chevron-right" class="settings-menu-chevron"></i>
+            </button>
+          </section>
+
+          <section class="settings-card" style="margin-bottom:16px;">
+            <div class="settings-row">
+              <div class="integ-row-left">
+                <div class="settings-menu-icon"><i data-lucide="history"></i></div>
+                <div class="settings-info">
+                  <div class="settings-label">${escapeHtml(tr("integ.yt_share"))}</div>
+                  <div class="settings-desc">${escapeHtml(tr("integ.yt_share_desc"))}</div>
+                </div>
+              </div>
+              <label class="settings-switch">
+                <input type="checkbox" id="set-yt-share" ${integ.share_yt_history !== false ? "checked" : ""} />
+                <span class="settings-slider"></span>
+              </label>
+            </div>
+
+            <div class="settings-row">
+              <div class="integ-row-left">
+                <div class="settings-menu-icon"><i data-lucide="sparkles"></i></div>
+                <div class="settings-info">
+                  <div class="settings-label">${escapeHtml(tr("integ.yt_premium"))}</div>
+                  <div class="settings-desc">${escapeHtml(tr("integ.yt_premium_desc"))}</div>
+                </div>
+              </div>
+              <label class="settings-switch">
+                <input type="checkbox" id="set-yt-premium" ${integ.yt_premium_audio ? "checked" : ""} />
+                <span class="settings-slider"></span>
+              </label>
+            </div>
+          </section>
+
+          <section class="settings-card">
             <div class="settings-row">
               <div class="settings-info">
                 <div class="settings-label">Resonance</div>
@@ -594,10 +808,28 @@
         </div>
       `;
 
+      const saveYtPrefs = () => {
+        window.sendToRust?.({
+          action: "save_yt_prefs",
+          share_yt_history: Boolean(document.getElementById("set-yt-share")?.checked),
+          yt_premium_audio: Boolean(document.getElementById("set-yt-premium")?.checked),
+        });
+      };
+
       document.getElementById("settings-back-btn")?.addEventListener("click", () => {
         activeSection = null;
         window.renderSettingsPage(container, window.__appState || state);
       });
+      document.getElementById("open-nd-settings")?.addEventListener("click", () => {
+        activeSection = "navidrome";
+        window.renderSettingsPage(container, window.__appState || state);
+      });
+      document.getElementById("open-dc-settings")?.addEventListener("click", () => {
+        activeSection = "discord";
+        window.renderSettingsPage(container, window.__appState || state);
+      });
+      document.getElementById("set-yt-share")?.addEventListener("change", saveYtPrefs);
+      document.getElementById("set-yt-premium")?.addEventListener("change", saveYtPrefs);
       document.getElementById("set-signin")?.addEventListener("click", () => {
         window.sendToRust?.({ action: "open_login" });
       });
