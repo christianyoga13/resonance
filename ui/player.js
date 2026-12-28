@@ -461,10 +461,7 @@
 
   function requestRadioQueue() {
     if (radioContext.kind === "podcast") return;
-    const seedId =
-      lastCompletedTrackId && radioContext.kind === "radio" && queue.length > 10
-        ? lastCompletedTrackId
-        : radioContext.seedId || currentTrack?.id || queue[queue.length - 1]?.id;
+    const seedId = radioContext.seedId || currentTrack?.id || queue[queue.length - 1]?.id;
     if (!seedId) return;
 
     radioContext.seedId = seedId;

@@ -165,10 +165,9 @@ pub fn build_radio_queue(req: &RadioRequest) -> Vec<TrackItem> {
     let mut exclude_titles: HashSet<String> = req.exclude_titles.iter().cloned().collect();
 
     let (track_stats, artist_stats, total_plays) = if let Some(ref db_conn) = conn {
-        // Pull familiar neighbors from radio_edge for seed + top 10 radio tracks.
-        let mut neighbor_seeds = vec![cache_key.clone()];
-        neighbor_seeds.extend(radio_tracks.iter().take(10).map(|t| t.id.clone()));
-        if let Ok(neighbors) = db::get_familiar_neighbors(db_conn, &neighbor_seeds, 40) {
+        // Only pull a few direct neighbors of the current seed so genre/vibe stays cohesive.
+        let neighbor_seeds = vec![cache_key.clone()];
+        if let Ok(neighbors) = db::get_familiar_neighbors(db_conn, &neighbor_seeds, 6) {
             for track in neighbors {
                 if seen_ids.insert(track.id.clone()) {
                     candidates.push(Candidate {
@@ -234,12 +233,11 @@ pub fn rank_candidates(
     artist_stats: &Stats,
     session: &SessionContext,
     now: i64,
-    total_plays: u32,
+    _total_plays: u32,
     limit: usize,
 ) -> Vec<TrackItem> {
     let mut seen_titles: HashSet<String> = session.exclude_titles.clone();
-    let mut familiar: Vec<(f64, TrackItem)> = Vec::new();
-    let mut discovery: Vec<(f64, TrackItem)> = Vec::new();
+    let mut scored: Vec<(f64, TrackItem)> = Vec::new();
 
     for c in candidates {
         let track = c.track;
@@ -256,7 +254,8 @@ pub fn rank_candidates(
         let ts = track_stats.get(&track.id);
         let ar = artist_stats.get(&artist_key);
 
-        let r = c.radio_rank.map_or(0.2, |i| 1.0 / (1.0 + i as f64 / 10.0));
+        // Keep YouTube Music seed-radio coherence dominant (0.72), with gentle personal affinity.
+        let r = c.radio_rank.map_or(0.15, |i| 1.0 / (1.0 + i as f64 / 8.0));
         let ta = ts.map_or(0.0, |x| x.affinity(2.0));
         let aa = ar.map_or(0.0, |x| x.affinity(3.0));
         let h = ar.map_or(0.0, |x| x.n_slot as f64 / (x.n as f64 + 5.0));
@@ -264,23 +263,13 @@ pub fn rank_candidates(
             let hours = ((now - x.last_at).max(0) as f64) / 3600.0;
             (-hours / 24.0).exp()
         });
-        let n = if ts.is_none() { 1.0 } else { 0.0 };
 
-        let score = 0.45 * r + 0.20 * ta + 0.15 * aa + 0.05 * h + 0.05 * n
-            - 0.30 * f
-            - 0.25 * (skips as f64);
-
-        if ta > 0.0 || aa >= 0.3 {
-            familiar.push((score, track));
-        } else {
-            discovery.push((score, track));
-        }
+        let score = 0.72 * r + 0.14 * ta + 0.09 * aa + 0.05 * h - 0.25 * f - 0.30 * (skips as f64);
+        scored.push((score, track));
     }
 
-    familiar.sort_by(|a, b| b.0.total_cmp(&a.0));
-    discovery.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-    let familiar_ratio = 0.7 * (total_plays as f64 / 50.0).min(1.0);
     let mut recent: VecDeque<String> = session
         .recent_artists
         .iter()
@@ -289,30 +278,17 @@ pub fn rank_candidates(
     let mut per_artist: HashMap<String, u32> = HashMap::new();
     let mut out = Vec::new();
 
-    while out.len() < limit && !(familiar.is_empty() && discovery.is_empty()) {
-        let k = out.len() as f64;
-        let want_fam = ((k + 1.0) * familiar_ratio).round() > (k * familiar_ratio).round();
-
+    while out.len() < limit && !scored.is_empty() {
         let spacing_ok = |t: &TrackItem| {
             let ak = db::normalize_artist_key(&t.artist);
             !recent.iter().rev().take(3).any(|a| a == &ak)
                 && per_artist.get(&ak).copied().unwrap_or(0) < 3
         };
 
-        let (first, second) = if want_fam {
-            (&mut familiar, &mut discovery)
+        let chosen = if let Some(i) = scored.iter().position(|x| spacing_ok(&x.1)) {
+            scored.remove(i).1
         } else {
-            (&mut discovery, &mut familiar)
-        };
-
-        let chosen = if let Some(i) = first.iter().position(|x| spacing_ok(&x.1)) {
-            first.remove(i).1
-        } else if let Some(i) = second.iter().position(|x| spacing_ok(&x.1)) {
-            second.remove(i).1
-        } else if !first.is_empty() {
-            first.remove(0).1
-        } else {
-            second.remove(0).1
+            scored.remove(0).1
         };
 
         let ak = db::normalize_artist_key(&chosen.artist);

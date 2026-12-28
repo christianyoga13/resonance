@@ -4,6 +4,13 @@ Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonanc
 
 ---
 
+## [v0.1.1-beta.4] — 2026-12-28 (Pre-release)
+
+### Perbaikan
+- **Koherensi Vibe & Genre Smart Radio / Autoplay:** Menyelaraskan ulang skor antrean *Up Next* agar memprioritaskan urutan rekomendasi radio YouTube Music dari lagu seed, membatasi tetangga histori lokal hanya pada seed yang sedang diputar (maksimal 6 lagu), serta mengunci `seedId` agar genre tidak melenceng setelah 10 lagu — sambil tetap mempertahankan penuh proteksi anti-duplikat (`videoId` + normalisasi judul/artis, riwayat SQLite, dan Shuffle tanpa pengulangan dini).
+
+---
+
 ## [v0.1.1-beta.3] — 2026-12-28 (Pre-release)
 
 ### Perbaikan
