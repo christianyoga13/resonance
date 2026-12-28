@@ -1,0 +1,33 @@
+# Changelog — Resonance
+
+Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonance dicatat di sini.
+
+---
+
+## [v0.1.1-beta.1] — 2026-12-28 (Pre-release)
+
+### Fitur Baru
+- **Settings → Account & Integrations:** Tampilan baru yang menyatukan akun YouTube Music, Navidrome/Subsonic, Discord Rich Presence, dan Spotify *(Fase 2)* beserta preferensi audio YouTube Music.
+- **Integrasi Navidrome / Subsonic:** Hubungkan server musik self-hosted milikmu (Server URL, Username, Password/API Key, tombol *Test Connection*, dan pilihan kualitas streaming *Original / MP3 320k / Opus 192k*). Setelah terhubung, menu **Navidrome** otomatis muncul di sidebar lengkap dengan Search, Playlists, Recently Added Albums, Frequently Played, dan Songs — diputar lewat player & 10-Band EQ yang sama.
+- **Discord Rich Presence:** Menampilkan status *Listening* (judul lagu, artis, cover album, dan progress waktu) di profil Discord secara real-time, dengan toggle ON/OFF dan input opsional Custom Discord Application ID.
+- **YouTube Music Preferences:**
+  - **Share Listening Activity to YouTube:** Mengirim aktivitas pemutaran ke riwayat YouTube Music agar membantu rekomendasi.
+  - **YouTube Premium Audio:** Memprioritaskan stream kualitas tinggi (~256 kbps Opus/AAC) saat aktif dan login.
+
+### Perbaikan
+- **Smart Radio & Shuffle Anti-Duplikat:** Memperbaiki bug lagu yang sama bisa muncul berulang di urutan #4, #10, atau #15 karena perbedaan `videoId` YouTube (*Official Audio / Official Video / Lyrics*). Kini dedupe memeriksa `videoId` sekaligus judul+artis normalisasi lintas batch, 50 riwayat terakhir di SQLite, dan 60 lagu terakhir di sesi aktif.
+- **Mode Shuffle Tanpa Pengulangan Dini:** Mode Shuffle kini melacak indeks lagu yang sudah diputar (`playedQueueIndices`) sehingga tidak melompat kembali ke lagu yang baru diputar dalam siklus queue yang sama.
+
+---
+
+## [v0.1.0] — 2026-12-27 (Stable Release)
+
+### Fitur Utama
+- **Dukungan Windows & Linux:** Installer Windows (`.exe` + Portable `.zip`) dan paket Linux (`.deb` + Portable `.tar.gz`) dengan `yt-dlp` terbawa di dalam paket rilis.
+- **Smart Radio & Autoplay:** Antrean *Up Next* otomatis berbasis riwayat dengar lokal (SQLite) dengan rasio 70% favorit / 30% eksplorasi.
+- **Koleksi Lengkap & Artist Detail:** Halaman *Artists* (foto profil asli YouTube Music), *Artist Detail* (*Popular, Albums, Singles & EPs, Videos, Featured On, Fans Might Also Like*), *Podcasts*, dan *Made For You*.
+- **Discover Moods & Genres Cover Art:** Kartu kategori Moods & Genres lengkap dengan cover art playlist kurasi YouTube Music.
+- **Resonance Sound (Equalizer 10-Band):** Grafik kurva interaktif drag-and-drop (`32Hz–16kHz`), 10 profil suara bawaan, dan soft-limiter otomatis.
+- **Synced Lyrics:** Layar lirik tersinkronisasi (LRCLIB + fallback YouTube Music) dengan klik-untuk-lompat (*click-to-seek*).
+- **Mini Player (Compact & Cover Art):** Dua gaya Mini Player dengan preview visual di Settings, tombol switch cepat, *Always on Top*, serta kontrol media di hover **Windows Taskbar**.
+- **Pengaturan Berkategori, Multi-Bahasa & Silent Auto-Update:** Menu Settings rapi per kategori, pilihan bahasa **Bahasa Indonesia / English**, *Check for Updates*, *Mode Beta*, dialog izin update, dan *silent in-app update* + restart otomatis di Windows.

@@ -205,11 +205,33 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout repository (for CHANGELOG.md)
+        uses: actions/checkout@v4
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
           path: all-artifacts
           merge-multiple: true
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          TAG="${{ needs.build-windows.outputs.tag }}"
+          python3 - "$TAG" << 'PYEOF'
+          import re, sys, pathlib
+          tag = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8") if pathlib.Path("CHANGELOG.md").exists() else ""
+          pattern = rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          m = re.search(pattern, text, flags=re.MULTILINE | re.DOTALL)
+          body = m.group(1).strip() if m else ""
+          pathlib.Path("release_notes.md").write_text(body, encoding="utf-8")
+          PYEOF
+          if [ -s release_notes.md ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Generate combined SHA256SUMS.txt
         run: |
@@ -223,7 +245,8 @@ jobs:
           tag_name: ${{ needs.build-windows.outputs.tag }}
           name: Resonance ${{ needs.build-windows.outputs.tag }}
           prerelease: ${{ needs.build-windows.outputs.prerelease == 'true' }}
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.has_notes == 'true' && 'release_notes.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
           files: |
             all-artifacts/Resonance-Setup-*.exe
             all-artifacts/Resonance-*-windows-x64.zip
