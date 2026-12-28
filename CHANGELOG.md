@@ -4,6 +4,13 @@ Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonanc
 
 ---
 
+## [v0.1.1-beta.3] — 2026-12-28 (Pre-release)
+
+### Perbaikan
+- **Close to System Tray (Windows):** Menekan tombol **`×` (Close)** atau `Alt+F4` kini menyembunyikan jendela ke **Show hidden icons** (System Tray) agar musik tetap berjalan di latar belakang. Untuk keluar penuh dari aplikasi, gunakan **Quit Resonance** di menu klik-kanan ikon tray.
+
+---
+
 ## [v0.1.1-beta.2] — 2026-12-28 (Pre-release)
 
 ### Fitur Baru

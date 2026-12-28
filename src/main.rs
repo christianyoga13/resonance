@@ -675,7 +675,11 @@ fn main() -> wry::Result<()> {
                 {
                     tw.set_visible(false);
                 } else if window_id == window.id() {
-                    *control_flow = ControlFlow::Exit;
+                    if tray_ctrl.is_some() {
+                        window.set_visible(false);
+                    } else {
+                        *control_flow = ControlFlow::Exit;
+                    }
                 } else if let Some((ref lw, ref lwv, _)) = login_window
                     && window_id == lw.id()
                 {
@@ -1784,7 +1788,11 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     Ok(IpcOutcome::CloseWindow) => {
-                        *control_flow = ControlFlow::Exit;
+                        if tray_ctrl.is_some() {
+                            window.set_visible(false);
+                        } else {
+                            *control_flow = ControlFlow::Exit;
+                        }
                     }
                     Err(err) => {
                         eprintln!("IPC error: {err}");
