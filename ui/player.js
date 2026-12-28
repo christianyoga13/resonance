@@ -3,6 +3,7 @@
   const HISTORY_KEY = "resonance:play_history";
   const SETTINGS_KEY = "resonance:settings";
   const EQ_STORAGE_KEY = "resonance:eq_v1";
+  const LIKED_KEY = "resonance:liked_ids";
   const MAX_HISTORY = 24;
 
   const EQ_BANDS = [
@@ -244,6 +245,7 @@
   const nextBtn = document.getElementById("player-next");
   const shuffleBtn = document.getElementById("player-shuffle");
   const repeatBtn = document.getElementById("player-repeat");
+  const likeBtn = document.getElementById("player-like");
   const seekBar = document.getElementById("player-seek");
   const currentTimeEl = document.getElementById("player-current-time");
   const durationEl = document.getElementById("player-duration");
@@ -272,6 +274,83 @@
   const sessionPlayedIds = [];
   const sessionPlayedTitles = [];
   let playedQueueIndices = new Set();
+
+  function loadLikedSet() {
+    try {
+      const raw = localStorage.getItem(LIKED_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+
+  const likedIds = loadLikedSet();
+
+  function saveLikedSet() {
+    try {
+      localStorage.setItem(LIKED_KEY, JSON.stringify([...likedIds]));
+    } catch (_) {}
+  }
+
+  function isTrackLiked(id) {
+    return Boolean(id) && likedIds.has(id);
+  }
+
+  function syncLikeButton() {
+    const liked = isTrackLiked(currentTrack?.id);
+    likeBtn?.classList.toggle("active", liked);
+    likeBtn?.setAttribute("title", liked ? "Liked" : "Like");
+  }
+
+  function resolvedCoverUrl(track) {
+    if (!track) return "";
+    if (track.cover_url) return track.cover_url;
+    if (track.id && !track.id.startsWith("nd:")) {
+      return `https://i.ytimg.com/vi/${encodeURIComponent(track.id)}/hqdefault.jpg`;
+    }
+    return "";
+  }
+
+  function pushNowPlayingToRust(isPlaying, trackStarted = false) {
+    if (!currentTrack?.id) return;
+    window.sendToRust?.({
+      action: "update_now_playing",
+      id: currentTrack.id,
+      title: currentTrack.title || "",
+      artist: currentTrack.artist || "",
+      album: currentTrack.album || "",
+      cover_url: resolvedCoverUrl(currentTrack),
+      duration_s:
+        Number.isFinite(audio?.duration) && audio.duration > 0
+          ? audio.duration
+          : Number(currentTrack.duration) || 0,
+      position_s: Number.isFinite(audio?.currentTime) ? audio.currentTime : pendingSeekTime || 0,
+      is_playing: Boolean(isPlaying),
+      track_started: Boolean(trackStarted),
+      liked: isTrackLiked(currentTrack.id),
+    });
+  }
+
+  window.toggleCurrentTrackLike = function () {
+    if (!currentTrack?.id) return false;
+    const id = currentTrack.id;
+    const nextLiked = !likedIds.has(id);
+    if (nextLiked) {
+      likedIds.add(id);
+    } else {
+      likedIds.delete(id);
+    }
+    saveLikedSet();
+    syncLikeButton();
+    window.sendToRust?.({ action: "toggle_like", id, liked: nextLiked });
+    pushNowPlayingToRust(Boolean(audio && !audio.paused), false);
+    return nextLiked;
+  };
+
+  likeBtn?.addEventListener("click", () => {
+    window.toggleCurrentTrackLike();
+  });
 
   function normalizeArtistKey(artist) {
     return String(artist || "")
@@ -651,6 +730,7 @@
     `;
     if (window.lucide) window.lucide.createIcons();
     highlightActiveTrack();
+    syncLikeButton();
 
     if (window.currentPage === "Lyrics") {
       window.requestLyricsForCurrentTrack?.();
@@ -703,18 +783,7 @@
     }
 
     if (!isRetry) {
-      window.sendToRust?.({
-        action: "update_now_playing",
-        id: currentTrack.id,
-        title: currentTrack.title || "",
-        artist: currentTrack.artist || "",
-        album: currentTrack.album || "",
-        cover_url: currentTrack.cover_url || "",
-        duration_s: Number(currentTrack.duration) || 0,
-        position_s: pendingSeekTime || 0,
-        is_playing: true,
-        track_started: true,
-      });
+      pushNowPlayingToRust(true, true);
     }
 
     savePlaybackState(true);
@@ -968,42 +1037,13 @@
     }
     setButtonIcon(playBtn, "pause");
     window.sendToRust?.({ action: "playback_state", is_playing: true });
-    if (currentTrack) {
-      window.sendToRust?.({
-        action: "update_now_playing",
-        id: currentTrack.id,
-        title: currentTrack.title || "",
-        artist: currentTrack.artist || "",
-        album: currentTrack.album || "",
-        cover_url: currentTrack.cover_url || "",
-        duration_s:
-          Number.isFinite(audio.duration) && audio.duration > 0
-            ? audio.duration
-            : Number(currentTrack.duration) || 0,
-        position_s: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
-        is_playing: true,
-        track_started: false,
-      });
-    }
+    pushNowPlayingToRust(true, false);
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   });
   audio?.addEventListener("pause", () => {
     setButtonIcon(playBtn, "play");
     window.sendToRust?.({ action: "playback_state", is_playing: false });
-    if (currentTrack) {
-      window.sendToRust?.({
-        action: "update_now_playing",
-        id: currentTrack.id,
-        title: currentTrack.title || "",
-        artist: currentTrack.artist || "",
-        album: currentTrack.album || "",
-        cover_url: currentTrack.cover_url || "",
-        duration_s: Number(currentTrack.duration) || 0,
-        position_s: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
-        is_playing: false,
-        track_started: false,
-      });
-    }
+    pushNowPlayingToRust(false, false);
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     savePlaybackState(true);
   });
@@ -1188,6 +1228,7 @@
       }
 
       updateNowPlayingUI(currentTrack);
+      pushNowPlayingToRust(false, false);
 
       const total = currentTrack.duration || 0;
       currentTimeEl.textContent = formatTime(pendingSeekTime);

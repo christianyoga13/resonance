@@ -108,6 +108,24 @@ pub fn report_playback_history(video_id: &str) {
         .send();
 }
 
+pub fn set_track_like(video_id: &str, liked: bool) {
+    if video_id.is_empty() || video_id.starts_with("nd:") {
+        return;
+    }
+    if load_innertube_auth().is_none() {
+        return;
+    }
+    let Ok(client) = http_client() else {
+        return;
+    };
+    let endpoint = if liked { "like/like" } else { "like/removelike" };
+    let _ = innertube_post(
+        client,
+        endpoint,
+        json!({ "target": { "videoId": video_id } }),
+    );
+}
+
 fn playlist_cache() -> &'static Mutex<HashMap<String, Vec<TrackItem>>> {
     PLAYLIST_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }

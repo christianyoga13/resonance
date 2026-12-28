@@ -272,6 +272,16 @@ pub fn get_disliked_ids(conn: &Connection) -> rusqlite::Result<HashSet<String>> 
     Ok(rows.flatten().collect())
 }
 
+pub fn set_track_feedback(video_id: &str, value: i32) -> rusqlite::Result<()> {
+    let conn = open_db()?;
+    conn.execute(
+        "INSERT INTO feedback (video_id, value) VALUES (?1, ?2)
+         ON CONFLICT(video_id) DO UPDATE SET value = excluded.value",
+        params![video_id, value],
+    )?;
+    Ok(())
+}
+
 pub fn event_value(listened: f64, dur: f64, reason: &str) -> Option<f64> {
     if matches!(reason, "error" | "quit") || dur <= 0.0 {
         return None;

@@ -785,6 +785,11 @@ body {
   color: var(--accent);
 }
 
+.player-like-btn.active svg {
+  fill: var(--accent);
+  color: var(--accent);
+}
+
 .player-play-btn {
   flex: none;
   width: 36px;
@@ -3127,15 +3132,17 @@ body.mini.mini-cover .player-bar {
 }
 
 body.mini.mini-cover .player-left {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 10px;
+  column-gap: 8px;
   width: 100%;
   min-width: 0;
 }
 
 body.mini.mini-cover .player-cover {
+  grid-column: 1 / -1;
   width: 100%;
   height: auto;
   aspect-ratio: 1 / 1;

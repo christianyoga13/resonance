@@ -88,27 +88,50 @@ fn make_salt() -> String {
     format!("res{:x}", nanos & 0xFFFF_FFFF_FFFF)
 }
 
+fn build_request_auth(
+    cfg: &NavidromeConfig,
+    salt: &str,
+) -> (Vec<(String, String)>, Option<String>) {
+    if cfg.username.trim().is_empty() {
+        let key = cfg.password_or_key.trim().to_string();
+        let params = vec![
+            ("apiKey".to_string(), key.clone()),
+            ("v".to_string(), SUBSONIC_API_VERSION.to_string()),
+            ("c".to_string(), SUBSONIC_CLIENT.to_string()),
+            ("f".to_string(), "json".to_string()),
+        ];
+        (params, Some(format!("Bearer {key}")))
+    } else {
+        (
+            build_subsonic_auth_params(&cfg.username, &cfg.password_or_key, salt),
+            None,
+        )
+    }
+}
+
 fn subsonic_get(
     cfg: &NavidromeConfig,
     endpoint: &str,
     extra: &[(&str, &str)],
 ) -> Result<Value, String> {
     let base = normalize_server_url(&cfg.server_url);
-    if base.is_empty() || cfg.username.trim().is_empty() || cfg.password_or_key.is_empty() {
-        return Err("Konfigurasi Navidrome belum lengkap.".to_string());
+    if base.is_empty() || cfg.password_or_key.is_empty() {
+        return Err("Server URL dan API Key / Password Navidrome wajib diisi.".to_string());
     }
 
     let url = format!("{base}/rest/{endpoint}");
     let salt = make_salt();
-    let mut params = build_subsonic_auth_params(&cfg.username, &cfg.password_or_key, &salt);
+    let (mut params, bearer) = build_request_auth(cfg, &salt);
     for (k, v) in extra {
         params.push(((*k).to_string(), (*v).to_string()));
     }
 
     let client = http_client()?;
-    let res = client
-        .get(&url)
-        .query(&params)
+    let mut req = client.get(&url).query(&params);
+    if let Some(auth) = bearer {
+        req = req.header(reqwest::header::AUTHORIZATION, auth);
+    }
+    let res = req
         .send()
         .map_err(|err| format!("Gagal menghubungi server Navidrome: {err}"))?;
 
@@ -346,7 +369,7 @@ pub fn fetch_stream(
 
     let url = format!("{base}/rest/stream.view");
     let salt = make_salt();
-    let mut params = build_subsonic_auth_params(&cfg.username, &cfg.password_or_key, &salt);
+    let (mut params, bearer) = build_request_auth(cfg, &salt);
     params.push(("id".to_string(), song_id.to_string()));
     match cfg.stream_format.as_str() {
         "mp3" => {
@@ -364,6 +387,9 @@ pub fn fetch_stream(
 
     let client = http_client()?;
     let mut req = client.get(&url).query(&params);
+    if let Some(auth) = bearer {
+        req = req.header(reqwest::header::AUTHORIZATION, auth);
+    }
     if let Some(range) = range_header {
         req = req.header(reqwest::header::RANGE, range);
     }
@@ -425,14 +451,16 @@ pub fn fetch_cover_art(
 
     let url = format!("{base}/rest/getCoverArt.view");
     let salt = make_salt();
-    let mut params = build_subsonic_auth_params(&cfg.username, &cfg.password_or_key, &salt);
+    let (mut params, bearer) = build_request_auth(cfg, &salt);
     params.push(("id".to_string(), cover_id.to_string()));
     params.push(("size".to_string(), "400".to_string()));
 
     let client = http_client()?;
-    let res = client
-        .get(&url)
-        .query(&params)
+    let mut req = client.get(&url).query(&params);
+    if let Some(auth) = bearer {
+        req = req.header(reqwest::header::AUTHORIZATION, auth);
+    }
+    let res = req
         .send()
         .map_err(|err| format!("Gagal mengambil cover Navidrome: {err}"))?;
 

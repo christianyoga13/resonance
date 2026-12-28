@@ -97,6 +97,12 @@ pub enum IpcCommand {
         is_playing: bool,
         #[serde(default)]
         track_started: bool,
+        #[serde(default)]
+        liked: bool,
+    },
+    ToggleLike {
+        id: String,
+        liked: bool,
     },
     OpenLogin,
     SignOut,
@@ -177,6 +183,11 @@ pub enum IpcOutcome {
         position_s: f64,
         is_playing: bool,
         track_started: bool,
+        liked: bool,
+    },
+    ToggleLike {
+        id: String,
+        liked: bool,
     },
     OpenLoginWindow,
     SignOut,
@@ -304,6 +315,7 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
             position_s,
             is_playing,
             track_started,
+            liked,
         } => Ok(IpcOutcome::UpdateNowPlaying {
             id,
             title,
@@ -314,7 +326,9 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
             position_s,
             is_playing,
             track_started,
+            liked,
         }),
+        IpcCommand::ToggleLike { id, liked } => Ok(IpcOutcome::ToggleLike { id, liked }),
         IpcCommand::OpenLogin => Ok(IpcOutcome::OpenLoginWindow),
         IpcCommand::SignOut => Ok(IpcOutcome::SignOut),
         IpcCommand::DragWindow => Ok(IpcOutcome::DragWindow),

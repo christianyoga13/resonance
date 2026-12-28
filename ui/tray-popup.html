@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Resonance Tray</title>
+  <style>
+    :root {
+      --bg: #1B2433;
+      --surface: #253045;
+      --text: #E6E9EF;
+      --text-muted: #9BA6BA;
+      --accent: #E0A48A;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--surface);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .tray-card {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      padding: 12px 10px 8px;
+    }
+
+    .tray-now {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 2px 4px 10px;
+    }
+
+    .tray-cover {
+      position: relative;
+      width: 38px;
+      height: 38px;
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex: none;
+    }
+
+    .tray-cover img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .tray-meta {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .tray-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.25;
+    }
+
+    .tray-artist {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+
+    .tray-transport {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 2px 0 10px;
+    }
+
+    .t-btn {
+      width: 32px;
+      height: 32px;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.14s ease;
+    }
+
+    .t-btn:hover {
+      background: color-mix(in srgb, var(--text) 6%, transparent);
+    }
+
+    .t-btn.play {
+      width: 36px;
+      height: 36px;
+      background: var(--accent);
+      color: var(--bg);
+    }
+
+    .t-btn.play:hover {
+      background: var(--accent);
+      opacity: 0.92;
+    }
+
+    .tray-sep {
+      height: 1px;
+      background: color-mix(in srgb, var(--text) 8%, transparent);
+      margin: 4px 2px;
+    }
+
+    .tray-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 10px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+
+    .tray-item:hover {
+      background: color-mix(in srgb, var(--text) 6%, transparent);
+    }
+
+    .tray-item svg {
+      width: 15px;
+      height: 15px;
+      color: var(--text-muted);
+      flex: none;
+    }
+
+    .tray-item.liked {
+      color: var(--accent);
+    }
+
+    .tray-item.liked svg {
+      color: var(--accent);
+      fill: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <div class="tray-card">
+    <div class="tray-now">
+      <div class="tray-cover" id="tray-cover">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18V5l12-2v13"></path>
+          <circle cx="6" cy="18" r="3"></circle>
+          <circle cx="18" cy="16" r="3"></circle>
+        </svg>
+      </div>
+      <div class="tray-meta">
+        <div class="tray-title" id="tray-title">Resonance</div>
+        <div class="tray-artist" id="tray-artist">Belum ada lagu</div>
+      </div>
+    </div>
+
+    <div class="tray-transport">
+      <button type="button" class="t-btn" data-act="prev" title="Previous">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="19 20 9 12 19 4 19 20"></polygon>
+          <line x1="5" y1="19" x2="5" y2="5"></line>
+        </svg>
+      </button>
+      <button type="button" class="t-btn play" id="tray-play-btn" data-act="play_pause" title="Play / Pause">
+        <svg id="icon-play" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+          <polygon points="6 4 20 12 6 20 6 4"></polygon>
+        </svg>
+        <svg id="icon-pause" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" style="display:none;">
+          <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+          <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+        </svg>
+      </button>
+      <button type="button" class="t-btn" data-act="next" title="Next">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="5 4 15 12 5 20 5 4"></polygon>
+          <line x1="19" y1="5" x2="19" y2="19"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="tray-sep"></div>
+
+    <button type="button" class="tray-item" id="tray-like-btn" data-act="like">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"></path>
+      </svg>
+      <span id="tray-like-label">Like</span>
+    </button>
+
+    <button type="button" class="tray-item" data-act="mute">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+      </svg>
+      <span>Mute / Unmute</span>
+    </button>
+
+    <button type="button" class="tray-item" data-act="mini">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+        <rect x="12" y="10" width="8" height="6" rx="1"></rect>
+      </svg>
+      <span>Mini Player</span>
+    </button>
+
+    <button type="button" class="tray-item" data-act="open">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 3h6v6"></path>
+        <path d="M10 14 21 3"></path>
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+      </svg>
+      <span>Open Resonance</span>
+    </button>
+
+    <div class="tray-sep"></div>
+
+    <button type="button" class="tray-item" data-act="quit">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
+        <line x1="12" y1="2" x2="12" y2="12"></line>
+      </svg>
+      <span>Quit Resonance</span>
+    </button>
+  </div>
+
+  <script>
+    function send(act) {
+      if (window.ipc) {
+        window.ipc.postMessage(JSON.stringify({ tray_action: act }));
+      }
+    }
+
+    document.querySelectorAll("[data-act]").forEach((btn) => {
+      btn.addEventListener("click", () => send(btn.dataset.act));
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") send("hide");
+    });
+
+    window.updateTrayState = function (info) {
+      const titleEl = document.getElementById("tray-title");
+      const artistEl = document.getElementById("tray-artist");
+      const coverEl = document.getElementById("tray-cover");
+      const iconPlay = document.getElementById("icon-play");
+      const iconPause = document.getElementById("icon-pause");
+      const likeBtn = document.getElementById("tray-like-btn");
+      const likeLabel = document.getElementById("tray-like-label");
+
+      if (titleEl) titleEl.textContent = info?.title || "Resonance";
+      if (artistEl) artistEl.textContent = info?.artist || "Belum ada lagu";
+
+      const isPlaying = Boolean(info?.is_playing);
+      if (iconPlay) iconPlay.style.display = isPlaying ? "none" : "block";
+      if (iconPause) iconPause.style.display = isPlaying ? "block" : "none";
+
+      const isLiked = Boolean(info?.liked);
+      if (likeBtn) likeBtn.classList.toggle("liked", isLiked);
+      if (likeLabel) likeLabel.textContent = isLiked ? "Liked" : "Like";
+
+      if (coverEl) {
+        const oldImg = coverEl.querySelector("img");
+        if (oldImg) oldImg.remove();
+        const ytFallback =
+          info?.id && !String(info.id).startsWith("nd:")
+            ? `https://i.ytimg.com/vi/${encodeURIComponent(info.id)}/hqdefault.jpg`
+            : "";
+        const src = info?.cover_url || ytFallback;
+        if (src) {
+          const img = document.createElement("img");
+          img.src = src;
+          img.alt = "";
+          img.referrerPolicy = "no-referrer";
+          img.onerror = () => {
+            if (!img.dataset.fb && ytFallback && img.src !== ytFallback) {
+              img.dataset.fb = "1";
+              img.src = ytFallback;
+            } else {
+              img.remove();
+            }
+          };
+          coverEl.appendChild(img);
+        }
+      }
+    };
+  </script>
+</body>
+</html>
