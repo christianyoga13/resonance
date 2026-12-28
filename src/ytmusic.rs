@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -52,6 +53,60 @@ static ARTIST_DIR_CACHE: OnceLock<Mutex<Option<Vec<ArtistSection>>>> = OnceLock:
 static ARTIST_SUMMARY_CACHE: OnceLock<Mutex<HashMap<String, ArtistSummary>>> = OnceLock::new();
 static PREFETCH_TX: OnceLock<Mutex<mpsc::Sender<String>>> = OnceLock::new();
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
+static SHARE_YT_HISTORY: AtomicBool = AtomicBool::new(true);
+static YT_PREMIUM_AUDIO: AtomicBool = AtomicBool::new(false);
+
+pub fn set_yt_audio_prefs(share_history: bool, premium_audio: bool) {
+    SHARE_YT_HISTORY.store(share_history, Ordering::Relaxed);
+    let prev_prem = YT_PREMIUM_AUDIO.swap(premium_audio, Ordering::Relaxed);
+    if prev_prem != premium_audio
+        && let Ok(mut cache) = direct_stream_cache().lock()
+    {
+        cache.clear();
+    }
+}
+
+pub fn report_playback_history(video_id: &str) {
+    if !SHARE_YT_HISTORY.load(Ordering::Relaxed)
+        || video_id.is_empty()
+        || video_id.starts_with("nd:")
+    {
+        return;
+    }
+    let Some((cookie_header, auth_header)) = load_innertube_auth() else {
+        return;
+    };
+    let Ok(client) = http_client() else {
+        return;
+    };
+    let Ok(player_json) = innertube_post(client, "player", json!({ "videoId": video_id })) else {
+        return;
+    };
+    let Some(base_url) = player_json
+        .pointer("/playbackTracking/videostatsPlaybackUrl/baseUrl")
+        .and_then(Value::as_str)
+    else {
+        return;
+    };
+
+    let cpn = format!(
+        "res{:x}",
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+            & 0xFFFF_FFFF_FFFF
+    );
+    let sep = if base_url.contains('?') { '&' } else { '?' };
+    let ping_url = format!("{base_url}{sep}cpn={cpn}&ver=2");
+    let _ = client
+        .get(&ping_url)
+        .header("Cookie", cookie_header)
+        .header("Authorization", auth_header)
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .send();
+}
 
 fn playlist_cache() -> &'static Mutex<HashMap<String, Vec<TrackItem>>> {
     PLAYLIST_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -1831,13 +1886,22 @@ fn resolve_client_stream_url(
         }
     });
 
-    let res = client
+    let premium_audio = YT_PREMIUM_AUDIO.load(Ordering::Relaxed);
+    let mut req = client
         .post(YT_PLAYER_ENDPOINT)
         .header("User-Agent", ua)
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
-        .ok()?;
+        .header("Content-Type", "application/json");
+    if premium_audio
+        && let Some((cookie_header, auth_header)) = load_innertube_auth()
+    {
+        req = req
+            .header("Cookie", cookie_header)
+            .header("Authorization", auth_header)
+            .header("Origin", "https://music.youtube.com")
+            .header("X-Origin", "https://music.youtube.com");
+    }
+
+    let res = req.json(&body).send().ok()?;
 
     if !res.status().is_success() {
         return None;
@@ -1852,19 +1916,30 @@ fn resolve_client_stream_url(
         .pointer("/streamingData/adaptiveFormats")
         .and_then(Value::as_array)?;
 
-    let best = formats
-        .iter()
-        .filter(|f| {
-            let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
-            mime.starts_with("audio/mp4") && f.get("url").and_then(Value::as_str).is_some()
-        })
-        .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-        .or_else(|| {
-            formats.iter().find(|f| {
+    let best = if premium_audio {
+        formats
+            .iter()
+            .filter(|f| {
                 let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
-                mime.starts_with("audio/") && f.get("url").and_then(Value::as_str).is_some()
+                (mime.starts_with("audio/webm") || mime.starts_with("audio/mp4"))
+                    && f.get("url").and_then(Value::as_str).is_some()
             })
-        })?;
+            .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+    } else {
+        formats
+            .iter()
+            .filter(|f| {
+                let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+                mime.starts_with("audio/mp4") && f.get("url").and_then(Value::as_str).is_some()
+            })
+            .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+    }
+    .or_else(|| {
+        formats.iter().find(|f| {
+            let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
+            mime.starts_with("audio/") && f.get("url").and_then(Value::as_str).is_some()
+        })
+    })?;
 
     let url = best.get("url").and_then(Value::as_str)?;
     let mime = best
@@ -2101,6 +2176,11 @@ fn ensure_cached_audio(video_id: &str) -> Result<PathBuf, String> {
 
     for cookie_opt in attempts {
         let mut cmd = Command::new(find_yt_dlp());
+        let format_selector = if YT_PREMIUM_AUDIO.load(Ordering::Relaxed) {
+            "bestaudio/best"
+        } else {
+            "bestaudio[ext=m4a][abr<=160]/bestaudio[ext=m4a]/bestaudio/best"
+        };
         cmd.args([
             "--no-playlist",
             "--no-warnings",
@@ -2109,7 +2189,7 @@ fn ensure_cached_audio(video_id: &str) -> Result<PathBuf, String> {
             "--socket-timeout",
             "12",
             "-f",
-            "bestaudio[ext=m4a][abr<=160]/bestaudio[ext=m4a]/bestaudio/best",
+            format_selector,
             "-o",
             &out_str,
         ]);

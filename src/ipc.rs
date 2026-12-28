@@ -33,6 +33,8 @@ pub enum IpcCommand {
         #[serde(default)]
         exclude: Vec<String>,
         #[serde(default)]
+        exclude_titles: Vec<String>,
+        #[serde(default)]
         skips: HashMap<String, u32>,
         #[serde(default)]
         recent_artists: Vec<String>,
@@ -53,6 +55,49 @@ pub enum IpcCommand {
     CheckUpdates { include_beta: bool },
     InstallUpdate,
     OpenExternalUrl { url: String },
+    SaveYtPrefs {
+        share_yt_history: bool,
+        yt_premium_audio: bool,
+    },
+    SaveNavidromeConfig {
+        server_url: String,
+        username: String,
+        #[serde(default)]
+        password_or_key: String,
+        #[serde(default)]
+        stream_format: String,
+    },
+    TestNavidrome {
+        server_url: String,
+        username: String,
+        #[serde(default)]
+        password_or_key: String,
+    },
+    DisconnectNavidrome,
+    LoadNavidromeHome,
+    LoadNavidromeCollection { id: String, title: String },
+    SearchNavidrome { query: String },
+    SaveDiscordConfig {
+        enabled: bool,
+        #[serde(default)]
+        custom_app_id: String,
+    },
+    UpdateNowPlaying {
+        id: String,
+        title: String,
+        artist: String,
+        #[serde(default)]
+        album: String,
+        #[serde(default)]
+        cover_url: String,
+        #[serde(default)]
+        duration_s: f64,
+        #[serde(default)]
+        position_s: f64,
+        is_playing: bool,
+        #[serde(default)]
+        track_started: bool,
+    },
     OpenLogin,
     SignOut,
     DragWindow,
@@ -99,6 +144,40 @@ pub enum IpcOutcome {
     CheckUpdates { include_beta: bool },
     InstallUpdate,
     OpenExternalUrl(String),
+    SaveYtPrefs {
+        share_yt_history: bool,
+        yt_premium_audio: bool,
+    },
+    SaveNavidromeConfig {
+        server_url: String,
+        username: String,
+        password_or_key: String,
+        stream_format: String,
+    },
+    TestNavidrome {
+        server_url: String,
+        username: String,
+        password_or_key: String,
+    },
+    DisconnectNavidrome,
+    LoadNavidromeHome,
+    LoadNavidromeCollection { id: String, title: String },
+    SearchNavidrome(String),
+    SaveDiscordConfig {
+        enabled: bool,
+        custom_app_id: String,
+    },
+    UpdateNowPlaying {
+        id: String,
+        title: String,
+        artist: String,
+        album: String,
+        cover_url: String,
+        duration_s: f64,
+        position_s: f64,
+        is_playing: bool,
+        track_started: bool,
+    },
     OpenLoginWindow,
     SignOut,
     DragWindow,
@@ -136,6 +215,7 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
             seed_id,
             playlist_id,
             exclude,
+            exclude_titles,
             skips,
             recent_artists,
         } => Ok(IpcOutcome::FetchRadio {
@@ -144,6 +224,7 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
                 seed_id,
                 playlist_id,
                 exclude,
+                exclude_titles,
                 skips,
                 recent_artists,
             },
@@ -173,6 +254,67 @@ pub fn handle_message(raw_json: &str, state: &mut AppState) -> Result<IpcOutcome
         IpcCommand::CheckUpdates { include_beta } => Ok(IpcOutcome::CheckUpdates { include_beta }),
         IpcCommand::InstallUpdate => Ok(IpcOutcome::InstallUpdate),
         IpcCommand::OpenExternalUrl { url } => Ok(IpcOutcome::OpenExternalUrl(url)),
+        IpcCommand::SaveYtPrefs {
+            share_yt_history,
+            yt_premium_audio,
+        } => Ok(IpcOutcome::SaveYtPrefs {
+            share_yt_history,
+            yt_premium_audio,
+        }),
+        IpcCommand::SaveNavidromeConfig {
+            server_url,
+            username,
+            password_or_key,
+            stream_format,
+        } => Ok(IpcOutcome::SaveNavidromeConfig {
+            server_url,
+            username,
+            password_or_key,
+            stream_format,
+        }),
+        IpcCommand::TestNavidrome {
+            server_url,
+            username,
+            password_or_key,
+        } => Ok(IpcOutcome::TestNavidrome {
+            server_url,
+            username,
+            password_or_key,
+        }),
+        IpcCommand::DisconnectNavidrome => Ok(IpcOutcome::DisconnectNavidrome),
+        IpcCommand::LoadNavidromeHome => Ok(IpcOutcome::LoadNavidromeHome),
+        IpcCommand::LoadNavidromeCollection { id, title } => {
+            Ok(IpcOutcome::LoadNavidromeCollection { id, title })
+        }
+        IpcCommand::SearchNavidrome { query } => Ok(IpcOutcome::SearchNavidrome(query)),
+        IpcCommand::SaveDiscordConfig {
+            enabled,
+            custom_app_id,
+        } => Ok(IpcOutcome::SaveDiscordConfig {
+            enabled,
+            custom_app_id,
+        }),
+        IpcCommand::UpdateNowPlaying {
+            id,
+            title,
+            artist,
+            album,
+            cover_url,
+            duration_s,
+            position_s,
+            is_playing,
+            track_started,
+        } => Ok(IpcOutcome::UpdateNowPlaying {
+            id,
+            title,
+            artist,
+            album,
+            cover_url,
+            duration_s,
+            position_s,
+            is_playing,
+            track_started,
+        }),
         IpcCommand::OpenLogin => Ok(IpcOutcome::OpenLoginWindow),
         IpcCommand::SignOut => Ok(IpcOutcome::SignOut),
         IpcCommand::DragWindow => Ok(IpcOutcome::DragWindow),
