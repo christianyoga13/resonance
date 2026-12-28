@@ -587,12 +587,12 @@
                 <input type="text" id="nd-server-url" class="integration-input" placeholder="https://music.example.com" value="${escapeHtml(integ.navidrome_server_url || "")}" />
               </label>
               <label class="integration-field">
-                <span class="settings-label">${escapeHtml(tr("integ.nd_user"))}</span>
-                <input type="text" id="nd-username" class="integration-input" placeholder="username" value="${escapeHtml(integ.navidrome_username || "")}" />
-              </label>
-              <label class="integration-field">
                 <span class="settings-label">${escapeHtml(tr("integ.nd_secret"))}</span>
                 <input type="password" id="nd-secret" class="integration-input" placeholder="${escapeHtml(integ.navidrome_has_secret ? tr("integ.nd_secret_saved") : tr("integ.nd_secret_ph"))}" value="" />
+              </label>
+              <label class="integration-field">
+                <span class="settings-label">${escapeHtml(tr("integ.nd_user"))}</span>
+                <input type="text" id="nd-username" class="integration-input" placeholder="${escapeHtml(tr("integ.nd_user_ph"))}" value="${escapeHtml(integ.navidrome_username || "")}" />
               </label>
               <label class="integration-field">
                 <span class="settings-label">${escapeHtml(tr("integ.nd_format"))}</span>

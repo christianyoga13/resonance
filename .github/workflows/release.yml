@@ -162,7 +162,7 @@ jobs:
           cp dist-linux/yt-dlp "$PKG/opt/resonance/yt-dlp"
           chmod 755 "$PKG/opt/resonance/resonance" "$PKG/opt/resonance/yt-dlp"
           ln -s /opt/resonance/resonance "$PKG/usr/bin/resonance"
-          cp ui/resonance.png "$PKG/usr/share/icons/hicolor/256x256/apps/resonance.png"
+          cp ui/resonance-appicon.png "$PKG/usr/share/icons/hicolor/256x256/apps/resonance.png"
 
           cat > "$PKG/usr/share/applications/resonance.desktop" << 'EOF'
           [Desktop Entry]
