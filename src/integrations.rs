@@ -39,7 +39,6 @@ impl NavidromeConfig {
     pub fn is_configured(&self) -> bool {
         self.enabled
             && !self.server_url.trim().is_empty()
-            && !self.username.trim().is_empty()
             && !self.password_or_key.is_empty()
     }
 }

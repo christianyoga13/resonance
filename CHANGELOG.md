@@ -4,6 +4,18 @@ Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonanc
 
 ---
 
+## [v0.1.1-beta.2] — 2026-12-28 (Pre-release)
+
+### Fitur Baru
+- **Custom System Tray Popup ("Show hidden icons"):** Klik kanan ikon Resonance di Windows System Tray kini membuka kartu kontrol cepat bertema Resonance lengkap dengan cover art lagu aktif/terakhir diputar, tombol **Previous / Play-Pause / Next**, **Like / Liked**, **Mute / Unmute**, **Mini Player**, **Open Resonance**, dan **Quit Resonance**.
+- **Tombol Like (♥) Terpadu:** Hadir di Player Bar utama, **Mini Player** (*Compact* & *Cover Art*), dan **Tray Popup**. Status Like tersimpan lokal (ikut memperkuat rekomendasi Smart Radio) sekaligus disinkronkan ke playlist **Liked Music** YouTube Music saat login.
+- **Navidrome URL + API Key Langsung:** Menghubungkan server Navidrome kini cukup memasukkan **Server URL** dan **API Key** (Username menjadi opsional untuk autentikasi Subsonic klasik).
+
+### Perbaikan Visual
+- **Ikon Aplikasi Rounded-Square Badge:** Ikon di Windows Taskbar, Hover Preview, System Tray, dan Linux launcher kini memakai badge navy membulat (`#1B2433`) sehingga tampil tajam dan tidak lagi menyaru pada taskbar gelap, sementara logo transparan di sidebar tetap dipertahankan.
+
+---
+
 ## [v0.1.1-beta.1] — 2026-12-28 (Pre-release)
 
 ### Fitur Baru

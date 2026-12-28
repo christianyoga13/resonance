@@ -9,6 +9,7 @@ mod navidrome;
 mod radio;
 mod state;
 mod taskbar;
+mod tray;
 mod updater;
 mod ytmusic;
 
@@ -36,6 +37,7 @@ use crate::{
     navidrome::{NavidromeHomeData, NavidromeSearchData},
     state::AppState,
     taskbar::{TaskbarAction, TaskbarController},
+    tray::{TrayAction, TrayController},
     updater::{UpdateInfo, UpdateInstallOutcome},
     ytmusic::{
         AccountData, ArtistPageData, HomeData, LyricsData, MoodGenreSection, NewReleasesData,
@@ -48,6 +50,8 @@ enum UserEvent {
     IpcMessage(String),
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     TaskbarCommand(TaskbarAction),
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    TrayCommand(TrayAction),
     AccountLoaded(Result<AccountData, String>),
     PlaylistLoaded(Result<Vec<TrackItem>, String>),
     AiPlaylistGenerated(Result<AiPlaylist, String>),
@@ -103,6 +107,7 @@ fn serve_ui_asset(path: &str) -> Response<Cow<'static, [u8]>> {
 fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
     let (file_path, content_type) = match path {
         "/" | "/index.html" => ("ui/index.html", "text/html; charset=utf-8"),
+        "/tray-popup.html" => ("ui/tray-popup.html", "text/html; charset=utf-8"),
         "/styles.css" => ("ui/styles.css", "text/css; charset=utf-8"),
         "/i18n.js" => ("ui/i18n.js", "application/javascript; charset=utf-8"),
         "/app.js" => ("ui/app.js", "application/javascript; charset=utf-8"),
@@ -162,6 +167,11 @@ fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
 fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
     let (status, content_type, body): (u16, &str, &'static [u8]) = match path {
         "/" | "/index.html" => (200, "text/html; charset=utf-8", include_bytes!("../ui/index.html")),
+        "/tray-popup.html" => (
+            200,
+            "text/html; charset=utf-8",
+            include_bytes!("../ui/tray-popup.html"),
+        ),
         "/styles.css" => (200, "text/css; charset=utf-8", include_bytes!("../ui/styles.css")),
         "/i18n.js" => (
             200,
@@ -233,8 +243,9 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
 fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use std::time::{Duration, SystemTime};
 
-    const WATCHED_FILES: [&str; 13] = [
+    const WATCHED_FILES: [&str; 14] = [
         "ui/index.html",
+        "ui/tray-popup.html",
         "ui/styles.css",
         "ui/i18n.js",
         "ui/app.js",
@@ -291,7 +302,7 @@ fn build_webview_for_window(
 }
 
 fn load_window_icon_sized(size: u32) -> Option<Icon> {
-    let img = image::load_from_memory(include_bytes!("../ui/resonance.png")).ok()?;
+    let img = image::load_from_memory(include_bytes!("../ui/resonance-appicon.png")).ok()?;
     let resized = img
         .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
         .into_rgba8();
@@ -426,6 +437,12 @@ fn main() -> wry::Result<()> {
         TaskbarController::attach(window.hwnd(), bg_proxy.clone(), UserEvent::TaskbarCommand);
     #[cfg(not(target_os = "windows"))]
     let taskbar_ctrl: Option<TaskbarController> = None;
+
+    #[cfg(target_os = "windows")]
+    let tray_ctrl =
+        TrayController::attach(window.hwnd(), bg_proxy.clone(), UserEvent::TrayCommand);
+    #[cfg(not(target_os = "windows"))]
+    let tray_ctrl: Option<TrayController> = None;
 
     let initial_integrations = integrations::load_config();
     ytmusic::set_yt_audio_prefs(
@@ -620,6 +637,15 @@ fn main() -> wry::Result<()> {
     }
 
     let mut login_window: Option<(tao::window::Window, wry::WebView, bool)> = None;
+    let mut tray_popup: Option<(tao::window::Window, wry::WebView)> = None;
+    let mut tray_now_playing = serde_json::json!({
+        "id": "",
+        "title": "Resonance",
+        "artist": "Belum ada lagu",
+        "cover_url": "",
+        "is_playing": false,
+        "liked": false
+    });
     let mut tried_silent_refresh = false;
     let mut mini_mode = false;
     let mut saved_geometry: Option<SavedWindowGeometry> = None;
@@ -630,10 +656,25 @@ fn main() -> wry::Result<()> {
         match event {
             Event::WindowEvent {
                 window_id,
+                event: WindowEvent::Focused(false),
+                ..
+            } => {
+                if let Some((ref tw, _)) = tray_popup
+                    && tw.id() == window_id
+                {
+                    tw.set_visible(false);
+                }
+            }
+            Event::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if window_id == window.id() {
+                if let Some((ref tw, _)) = tray_popup
+                    && tw.id() == window_id
+                {
+                    tw.set_visible(false);
+                } else if window_id == window.id() {
                     *control_flow = ControlFlow::Exit;
                 } else if let Some((ref lw, ref lwv, _)) = login_window
                     && window_id == lw.id()
@@ -1002,6 +1043,147 @@ fn main() -> wry::Result<()> {
                 let script = format!("window.onTaskbarMediaAction && window.onTaskbarMediaAction('{name}');");
                 let _ = webview.evaluate_script(&script);
             }
+            Event::UserEvent(UserEvent::TrayCommand(action)) => {
+                match action {
+                    TrayAction::ShowMenu { x, y } => {
+                        const TRAY_W: f64 = 248.0;
+                        const TRAY_H: f64 = 318.0;
+
+                        if tray_popup.is_none() {
+                            let mut tb = WindowBuilder::new()
+                                .with_title("Resonance Tray")
+                                .with_inner_size(LogicalSize::new(TRAY_W, TRAY_H))
+                                .with_decorations(false)
+                                .with_resizable(false)
+                                .with_always_on_top(true)
+                                .with_visible(false);
+                            #[cfg(target_os = "windows")]
+                            {
+                                tb = tb.with_skip_taskbar(true);
+                            }
+                            if let Ok(tw) = tb.build(target) {
+                                let tray_proxy = bg_proxy.clone();
+                                let html = String::from_utf8_lossy(include_bytes!(
+                                    "../ui/tray-popup.html"
+                                ))
+                                .into_owned();
+                                let twv_builder = WebViewBuilder::new()
+                                    .with_background_color((37, 48, 69, 255))
+                                    .with_html(html)
+                                    .with_ipc_handler(move |req| {
+                                        if let Ok(v) =
+                                            serde_json::from_str::<serde_json::Value>(req.body())
+                                            && let Some(act) =
+                                                v.get("tray_action").and_then(|a| a.as_str())
+                                        {
+                                            let mapped = match act {
+                                                "play_pause" => Some(TrayAction::PlayPause),
+                                                "prev" => Some(TrayAction::Prev),
+                                                "next" => Some(TrayAction::Next),
+                                                "like" => Some(TrayAction::ToggleLike),
+                                                "mute" => Some(TrayAction::ToggleMute),
+                                                "mini" => Some(TrayAction::ToggleMiniPlayer),
+                                                "open" => Some(TrayAction::OpenWindow),
+                                                "quit" => Some(TrayAction::Quit),
+                                                "hide" => Some(TrayAction::HideMenu),
+                                                _ => None,
+                                            };
+                                            if let Some(m) = mapped {
+                                                let _ = tray_proxy
+                                                    .send_event(UserEvent::TrayCommand(m));
+                                            }
+                                        }
+                                    });
+                                if let Ok(twv) = build_webview_for_window(twv_builder, &tw) {
+                                    tray_popup = Some((tw, twv));
+                                }
+                            }
+                        }
+
+                        if let Some((ref tw, ref twv)) = tray_popup {
+                            let scale = tw.scale_factor();
+                            let pw = (TRAY_W * scale).round() as i32;
+                            let ph = (TRAY_H * scale).round() as i32;
+                            let mut px = x - pw / 2;
+                            let mut py = y - ph - (10.0 * scale).round() as i32;
+
+                            if let Some(mon) =
+                                tw.current_monitor().or_else(|| window.current_monitor())
+                            {
+                                let mp = mon.position();
+                                let ms = mon.size();
+                                let pad = (8.0 * scale).round() as i32;
+                                px = px.clamp(mp.x + pad, mp.x + ms.width as i32 - pw - pad);
+                                py = py.clamp(mp.y + pad, mp.y + ms.height as i32 - ph - pad);
+                            }
+
+                            tw.set_outer_position(PhysicalPosition::new(px, py));
+                            let script = format!(
+                                "window.updateTrayState && window.updateTrayState({});",
+                                tray_now_playing
+                            );
+                            let _ = twv.evaluate_script(&script);
+                            tw.set_visible(true);
+                            tw.set_focus();
+                        }
+                    }
+                    TrayAction::HideMenu => {
+                        if let Some((ref tw, _)) = tray_popup {
+                            tw.set_visible(false);
+                        }
+                    }
+                    TrayAction::PlayPause => {
+                        let _ = webview.evaluate_script(
+                            "window.onTaskbarMediaAction && window.onTaskbarMediaAction('play_pause');",
+                        );
+                    }
+                    TrayAction::Prev => {
+                        let _ = webview.evaluate_script(
+                            "window.onTaskbarMediaAction && window.onTaskbarMediaAction('prev');",
+                        );
+                    }
+                    TrayAction::Next => {
+                        let _ = webview.evaluate_script(
+                            "window.onTaskbarMediaAction && window.onTaskbarMediaAction('next');",
+                        );
+                    }
+                    TrayAction::ToggleLike => {
+                        let _ = webview.evaluate_script(
+                            "window.onTrayAction && window.onTrayAction('like');",
+                        );
+                    }
+                    TrayAction::ToggleMute => {
+                        if let Some((ref tw, _)) = tray_popup {
+                            tw.set_visible(false);
+                        }
+                        let _ = webview.evaluate_script(
+                            "window.onTrayAction && window.onTrayAction('mute');",
+                        );
+                    }
+                    TrayAction::ToggleMiniPlayer => {
+                        if let Some((ref tw, _)) = tray_popup {
+                            tw.set_visible(false);
+                        }
+                        window.set_minimized(false);
+                        window.set_visible(true);
+                        window.set_focus();
+                        let _ = webview.evaluate_script(
+                            "window.onTrayAction && window.onTrayAction('mini');",
+                        );
+                    }
+                    TrayAction::OpenWindow => {
+                        if let Some((ref tw, _)) = tray_popup {
+                            tw.set_visible(false);
+                        }
+                        window.set_minimized(false);
+                        window.set_visible(true);
+                        window.set_focus();
+                    }
+                    TrayAction::Quit => {
+                        *control_flow = ControlFlow::Exit;
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::IpcMessage(raw_json)) => {
                 match ipc::handle_message(&raw_json, &mut app_state) {
                     Ok(IpcOutcome::EvalScript(script)) => {
@@ -1309,7 +1491,6 @@ fn main() -> wry::Result<()> {
                                 _ => String::from("raw"),
                             };
                             cfg.navidrome.enabled = !cfg.navidrome.server_url.is_empty()
-                                && !cfg.navidrome.username.is_empty()
                                 && !cfg.navidrome.password_or_key.is_empty();
                             let _ = integrations::save_config(&cfg);
                             app_state.set_integrations(cfg.to_public(discord_rpc.is_connected()));
@@ -1412,7 +1593,26 @@ fn main() -> wry::Result<()> {
                         position_s,
                         is_playing,
                         track_started,
+                        liked,
                     }) => {
+                        tray_now_playing = serde_json::json!({
+                            "id": id,
+                            "title": title,
+                            "artist": artist,
+                            "cover_url": cover_url,
+                            "is_playing": is_playing,
+                            "liked": liked
+                        });
+                        if let Some((_, ref twv)) = tray_popup {
+                            let script = format!(
+                                "window.updateTrayState && window.updateTrayState({});",
+                                tray_now_playing
+                            );
+                            let _ = twv.evaluate_script(&script);
+                        }
+                        if let Some(ref tray) = tray_ctrl {
+                            tray.update_now_playing(&title, &artist);
+                        }
                         discord_rpc.update(NowPlayingPresence {
                             title,
                             artist,
@@ -1427,6 +1627,12 @@ fn main() -> wry::Result<()> {
                                 ytmusic::report_playback_history(&id);
                             });
                         }
+                    }
+                    Ok(IpcOutcome::ToggleLike { id, liked }) => {
+                        std::thread::spawn(move || {
+                            let _ = db::set_track_feedback(&id, if liked { 1 } else { 0 });
+                            ytmusic::set_track_like(&id, liked);
+                        });
                     }
                     Ok(IpcOutcome::OpenLoginWindow) => {
                         if let Some((ref lw, _, silent)) = login_window {

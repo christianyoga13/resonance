@@ -463,6 +463,15 @@ btnMiniStyle?.addEventListener("click", () => {
 });
 
 window.isMiniPinned = isPinned;
+window.onTrayAction = function (action) {
+  if (action === "mini") {
+    setMiniMode(!document.body.classList.contains("mini"));
+  } else if (action === "mute") {
+    document.getElementById("player-mute")?.click();
+  } else if (action === "like") {
+    window.toggleCurrentTrackLike?.();
+  }
+};
 window.setMiniPinnedPreference = function (pinned) {
   localStorage.setItem(PIN_KEY, pinned ? "1" : "0");
   syncMiniButtons();
