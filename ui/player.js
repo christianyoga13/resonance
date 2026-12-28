@@ -269,12 +269,38 @@
   let lastCompletedTrackId = null;
   const sessionSkips = {};
   const sessionRecentArtists = [];
+  const sessionPlayedIds = [];
+  const sessionPlayedTitles = [];
+  let playedQueueIndices = new Set();
 
   function normalizeArtistKey(artist) {
     return String(artist || "")
       .split(/[,&]/)[0]
       .trim()
       .toLowerCase();
+  }
+
+  function normalizeTitleKey(track) {
+    let base = String(track?.title || "").toLowerCase();
+    base = base.split(/[(\[{|]/)[0];
+    base = base.replace(/\s*-\s*(official|lyric|audio|video|remaster|live).*$/i, "");
+    base = base.replace(/\s+(feat\.|ft\.).*$/i, "");
+    const cleanTitle = base.replace(/[^a-z0-9]+/g, " ").trim();
+    const cleanArtist = normalizeArtistKey(track?.artist).replace(/[^a-z0-9]+/g, " ").trim();
+    return `${cleanArtist}|${cleanTitle}`;
+  }
+
+  function rememberSessionPlayed(track) {
+    if (!track?.id) return;
+    if (!sessionPlayedIds.includes(track.id)) {
+      sessionPlayedIds.push(track.id);
+      if (sessionPlayedIds.length > 60) sessionPlayedIds.shift();
+    }
+    const tk = normalizeTitleKey(track);
+    if (tk && !sessionPlayedTitles.includes(tk)) {
+      sessionPlayedTitles.push(tk);
+      if (sessionPlayedTitles.length > 60) sessionPlayedTitles.shift();
+    }
   }
 
   function currentDurationSecs() {
@@ -371,7 +397,8 @@
       req_id: reqId,
       seed_id: seedId,
       playlist_id: radioContext.kind === "collection" ? radioContext.playlistId : null,
-      exclude: queue.map((t) => t.id),
+      exclude: [...new Set([...queue.map((t) => t.id), ...sessionPlayedIds])],
+      exclude_titles: [...new Set([...queue.map(normalizeTitleKey), ...sessionPlayedTitles])],
       skips: sessionSkips,
       recent_artists: sessionRecentArtists.slice(-6),
     });
@@ -401,10 +428,17 @@
       return;
     }
 
-    const existing = new Set(queue.map((t) => t.id));
-    const fresh = tracks
-      .filter((t) => t?.id && !existing.has(t.id))
-      .map((t) => ({ ...t, auto: true }));
+    const existingIds = new Set([...queue.map((t) => t.id), ...sessionPlayedIds]);
+    const existingTitles = new Set([...queue.map(normalizeTitleKey), ...sessionPlayedTitles]);
+    const fresh = [];
+    for (const t of tracks) {
+      if (!t?.id || existingIds.has(t.id)) continue;
+      const tk = normalizeTitleKey(t);
+      if (tk && existingTitles.has(tk)) continue;
+      existingIds.add(t.id);
+      if (tk) existingTitles.add(tk);
+      fresh.push({ ...t, auto: true });
+    }
 
     if (fresh.length === 0) {
       waitingForRadio = false;
@@ -528,12 +562,26 @@
 
   function pickNextIndex(step) {
     if (queue.length <= 1) return 0;
-    if (playerSettings.shuffle) {
-      let nextIdx = currentIndex;
-      while (nextIdx === currentIndex) {
-        nextIdx = Math.floor(Math.random() * queue.length);
+    if (playerSettings.shuffle && step > 0) {
+      const candidates = [];
+      for (let i = 0; i < queue.length; i++) {
+        if (i === currentIndex || playedQueueIndices.has(i)) continue;
+        if (radioContext.kind === "radio" && i < currentIndex) continue;
+        candidates.push(i);
       }
-      return nextIdx;
+      if (candidates.length > 0) {
+        return candidates[Math.floor(Math.random() * candidates.length)];
+      }
+      if (radioContext.kind === "radio" && currentIndex + 1 < queue.length) {
+        return currentIndex + 1;
+      }
+      playedQueueIndices.clear();
+      playedQueueIndices.add(currentIndex);
+      const fallback = [];
+      for (let i = 0; i < queue.length; i++) {
+        if (i !== currentIndex) fallback.push(i);
+      }
+      return fallback[Math.floor(Math.random() * fallback.length)];
     }
     return (currentIndex + step + queue.length) % queue.length;
   }
@@ -566,6 +614,7 @@
       playlistId: page === "Playlist" ? state.active_playlist_id || null : null,
     };
     queue = tracks.slice();
+    playedQueueIndices = new Set();
     const startIdx = playerSettings.shuffle ? Math.floor(Math.random() * queue.length) : 0;
     playTrackFromQueue(startIdx);
   };
@@ -636,7 +685,10 @@
     }
 
     const cacheBust = isRetry ? `?retry=${audioRetryCount}` : "";
-    audio.src = `stream/${encodeURIComponent(currentTrack.id)}${cacheBust}`;
+    const isNavidrome = currentTrack.id.startsWith("nd:");
+    audio.src = isNavidrome
+      ? `navidrome-stream/${encodeURIComponent(currentTrack.id.slice(3))}${cacheBust}`
+      : `stream/${encodeURIComponent(currentTrack.id)}${cacheBust}`;
     audio.play().catch((err) => {
       console.error("Gagal memutar audio:", err);
       artistEl.textContent = "Gagal memutar lagu (coba lagu lain atau login)";
@@ -645,7 +697,24 @@
 
     if (queue.length > 1) {
       const nextTrack = queue[(currentIndex + 1) % queue.length];
-      prefetchTrack(nextTrack?.id);
+      if (nextTrack?.id && !nextTrack.id.startsWith("nd:")) {
+        prefetchTrack(nextTrack.id);
+      }
+    }
+
+    if (!isRetry) {
+      window.sendToRust?.({
+        action: "update_now_playing",
+        id: currentTrack.id,
+        title: currentTrack.title || "",
+        artist: currentTrack.artist || "",
+        album: currentTrack.album || "",
+        cover_url: currentTrack.cover_url || "",
+        duration_s: Number(currentTrack.duration) || 0,
+        position_s: pendingSeekTime || 0,
+        is_playing: true,
+        track_started: true,
+      });
     }
 
     savePlaybackState(true);
@@ -714,6 +783,8 @@
     waitingForRadio = false;
     currentIndex = index;
     currentTrack = queue[index];
+    playedQueueIndices.add(index);
+    rememberSessionPlayed(currentTrack);
 
     const ak = normalizeArtistKey(currentTrack.artist);
     if (ak) {
@@ -746,7 +817,13 @@
                   ? state.podcasts || []
                   : page === "Artist"
                     ? [...(state.artist_page?.top_songs || []), ...(state.artist_page?.videos || [])]
-                    : state.tracks || [];
+                    : page === "Navidrome"
+                      ? [
+                          ...(state.navidrome_collection_tracks || []),
+                          ...(state.navidrome_search_results?.songs || []),
+                          ...(state.navidrome_home?.songs || []),
+                        ]
+                      : state.tracks || [];
 
     let idx = list.findIndex((t) => t.id === trackId);
     if (idx === -1 && Array.isArray(state.home_sections)) {
@@ -772,7 +849,8 @@
 
     listenTracker.finish("pick");
 
-    const isCollection = page === "Playlist" || page === "AI Playlist" || page === "Artist";
+    const isCollection =
+      page === "Playlist" || page === "AI Playlist" || page === "Artist" || page === "Navidrome";
     const isPodcast = page === "Podcasts";
 
     if (isPodcast) {
@@ -780,6 +858,7 @@
       pendingRadioReqId = null;
       radioContext = { kind: "podcast", source: "podcast", seedId: null, playlistId: null };
       queue = list.slice();
+      playedQueueIndices = new Set();
       playTrackFromQueue(idx);
       return;
     }
@@ -794,6 +873,7 @@
         playlistId: page === "Playlist" ? state.active_playlist_id || null : null,
       };
       queue = list.slice();
+      playedQueueIndices = new Set();
       playTrackFromQueue(idx);
       return;
     }
@@ -805,6 +885,7 @@
     radioContext = { kind: "radio", source: srcName, seedId: selected.id, playlistId: null };
     pendingRadioReqId = null;
     queue = [selected];
+    playedQueueIndices = new Set();
     playTrackFromQueue(0);
     requestRadioQueue();
   };
@@ -887,11 +968,42 @@
     }
     setButtonIcon(playBtn, "pause");
     window.sendToRust?.({ action: "playback_state", is_playing: true });
+    if (currentTrack) {
+      window.sendToRust?.({
+        action: "update_now_playing",
+        id: currentTrack.id,
+        title: currentTrack.title || "",
+        artist: currentTrack.artist || "",
+        album: currentTrack.album || "",
+        cover_url: currentTrack.cover_url || "",
+        duration_s:
+          Number.isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : Number(currentTrack.duration) || 0,
+        position_s: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        is_playing: true,
+        track_started: false,
+      });
+    }
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   });
   audio?.addEventListener("pause", () => {
     setButtonIcon(playBtn, "play");
     window.sendToRust?.({ action: "playback_state", is_playing: false });
+    if (currentTrack) {
+      window.sendToRust?.({
+        action: "update_now_playing",
+        id: currentTrack.id,
+        title: currentTrack.title || "",
+        artist: currentTrack.artist || "",
+        album: currentTrack.album || "",
+        cover_url: currentTrack.cover_url || "",
+        duration_s: Number(currentTrack.duration) || 0,
+        position_s: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        is_playing: false,
+        track_started: false,
+      });
+    }
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     savePlaybackState(true);
   });

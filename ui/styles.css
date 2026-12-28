@@ -3332,3 +3332,88 @@ body.mini.mini-cover .player-slider.volume {
   border-radius: 50%;
   background: var(--accent);
 }
+
+/* Account & Integrations */
+.integ-row-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.integ-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 4px;
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background 0.14s ease;
+}
+
+.integ-nav-row:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.integration-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.integration-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.integration-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.integration-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.integration-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.integration-status {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.integration-status.ok {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.integration-status.err {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 25%, transparent);
+}

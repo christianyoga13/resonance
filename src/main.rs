@@ -2,7 +2,10 @@
 
 mod ai;
 mod db;
+mod discord_rpc;
+mod integrations;
 mod ipc;
+mod navidrome;
 mod radio;
 mod state;
 mod taskbar;
@@ -10,6 +13,7 @@ mod updater;
 mod ytmusic;
 
 use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 
 #[cfg(target_os = "windows")]
 use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
@@ -26,7 +30,10 @@ use wry::{
 
 use crate::{
     ai::AiPlaylist,
+    discord_rpc::{DiscordRpcHandle, NowPlayingPresence},
+    integrations::NavidromeConfig,
     ipc::IpcOutcome,
+    navidrome::{NavidromeHomeData, NavidromeSearchData},
     state::AppState,
     taskbar::{TaskbarAction, TaskbarController},
     updater::{UpdateInfo, UpdateInstallOutcome},
@@ -56,6 +63,10 @@ enum UserEvent {
     RadioLoaded { req_id: u64, tracks: Vec<TrackItem> },
     UpdateChecked(Result<UpdateInfo, String>),
     UpdateInstallDone(Result<UpdateInstallOutcome, String>),
+    NavidromeTested(Result<String, String>),
+    NavidromeHomeLoaded(Result<NavidromeHomeData, String>),
+    NavidromeCollectionLoaded(Result<Vec<TrackItem>, String>),
+    NavidromeSearchLoaded(Result<NavidromeSearchData, String>),
     CheckLoginCookies,
     SilentRefreshFailed,
     #[cfg(debug_assertions)]
@@ -116,6 +127,10 @@ fn serve_ui_from_disk(path: &str) -> Response<Cow<'static, [u8]>> {
         ),
         "/pages/lyrics.js" => (
             "ui/pages/lyrics.js",
+            "application/javascript; charset=utf-8",
+        ),
+        "/pages/navidrome.js" => (
+            "ui/pages/navidrome.js",
             "application/javascript; charset=utf-8",
         ),
         "/resonance.png" => ("ui/resonance.png", "image/png"),
@@ -198,6 +213,11 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
             "application/javascript; charset=utf-8",
             include_bytes!("../ui/pages/lyrics.js"),
         ),
+        "/pages/navidrome.js" => (
+            200,
+            "application/javascript; charset=utf-8",
+            include_bytes!("../ui/pages/navidrome.js"),
+        ),
         "/resonance.png" => (200, "image/png", include_bytes!("../ui/resonance.png")),
         _ => (404, "text/plain; charset=utf-8", b"Not Found"),
     };
@@ -213,7 +233,7 @@ fn serve_ui_embedded(path: &str) -> Response<Cow<'static, [u8]>> {
 fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
     use std::time::{Duration, SystemTime};
 
-    const WATCHED_FILES: [&str; 12] = [
+    const WATCHED_FILES: [&str; 13] = [
         "ui/index.html",
         "ui/styles.css",
         "ui/i18n.js",
@@ -226,6 +246,7 @@ fn spawn_ui_watcher(proxy: tao::event_loop::EventLoopProxy<UserEvent>) {
         "ui/pages/settings.js",
         "ui/pages/library.js",
         "ui/pages/lyrics.js",
+        "ui/pages/navidrome.js",
     ];
 
     fn snapshot_mtimes() -> Vec<Option<SystemTime>> {
@@ -406,10 +427,93 @@ fn main() -> wry::Result<()> {
     #[cfg(not(target_os = "windows"))]
     let taskbar_ctrl: Option<TaskbarController> = None;
 
+    let initial_integrations = integrations::load_config();
+    ytmusic::set_yt_audio_prefs(
+        initial_integrations.share_yt_history,
+        initial_integrations.yt_premium_audio,
+    );
+    let discord_rpc = DiscordRpcHandle::spawn(
+        initial_integrations.discord.enabled,
+        initial_integrations.discord.custom_app_id.clone(),
+    );
+    let integrations_cfg = Arc::new(Mutex::new(initial_integrations));
+    let protocol_integrations = Arc::clone(&integrations_cfg);
+
     let webview_builder = WebViewBuilder::new()
         .with_background_color((27, 36, 51, 255))
-        .with_asynchronous_custom_protocol("app".into(), |_webview_id, request, responder| {
+        .with_asynchronous_custom_protocol("app".into(), move |_webview_id, request, responder| {
             let path = request.uri().path().to_string();
+
+            if let Some(song_id) = path.strip_prefix("/navidrome-stream/") {
+                let id = song_id.to_string();
+                let range_header = request
+                    .headers()
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+                let nd_cfg = protocol_integrations
+                    .lock()
+                    .map(|g| g.navidrome.clone())
+                    .unwrap_or_default();
+
+                std::thread::spawn(move || {
+                    let response = match navidrome::fetch_stream(&nd_cfg, &id, range_header.as_deref()) {
+                        Ok(audio) => {
+                            let mut builder = Response::builder()
+                                .status(audio.status)
+                                .header(CONTENT_TYPE, audio.content_type)
+                                .header("Content-Length", audio.bytes.len().to_string());
+                            if let Some(accept_ranges) = audio.accept_ranges {
+                                builder = builder.header("Accept-Ranges", accept_ranges);
+                            } else {
+                                builder = builder.header("Accept-Ranges", "bytes");
+                            }
+                            if let Some(content_range) = audio.content_range {
+                                builder = builder.header("Content-Range", content_range);
+                            }
+                            builder
+                                .body(Cow::Owned(audio.bytes))
+                                .expect("gagal membangun response stream Navidrome")
+                        }
+                        Err(err) => {
+                            eprintln!("Navidrome stream error: {err}");
+                            Response::builder()
+                                .status(502)
+                                .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                                .body(Cow::Owned(err.into_bytes()))
+                                .expect("gagal membangun response error stream Navidrome")
+                        }
+                    };
+                    responder.respond(response);
+                });
+                return;
+            }
+
+            if let Some(cover_id) = path.strip_prefix("/navidrome-cover/") {
+                let id = cover_id.to_string();
+                let nd_cfg = protocol_integrations
+                    .lock()
+                    .map(|g| g.navidrome.clone())
+                    .unwrap_or_default();
+
+                std::thread::spawn(move || {
+                    let response = match navidrome::fetch_cover_art(&nd_cfg, &id) {
+                        Ok((ct, bytes)) => Response::builder()
+                            .status(200)
+                            .header(CONTENT_TYPE, ct)
+                            .header("Cache-Control", "public, max-age=86400")
+                            .body(Cow::Owned(bytes))
+                            .expect("gagal membangun response cover Navidrome"),
+                        Err(_) => Response::builder()
+                            .status(404)
+                            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                            .body(Cow::Borrowed(b"Not Found" as &[u8]))
+                            .expect("gagal membangun response 404 cover Navidrome"),
+                    };
+                    responder.respond(response);
+                });
+                return;
+            }
 
             if let Some(video_id) = path.strip_prefix("/stream/") {
                 let id = video_id.to_string();
@@ -462,6 +566,9 @@ fn main() -> wry::Result<()> {
     let webview = build_webview_for_window(webview_builder, &window)?;
 
     let mut app_state = AppState::default();
+    if let Ok(cfg) = integrations_cfg.lock() {
+        app_state.set_integrations(cfg.to_public(discord_rpc.is_connected()));
+    }
     let initial_has_cookies = ytmusic::find_cookies_file().is_some();
     app_state.sync_cookies_status(
         initial_has_cookies,
@@ -844,6 +951,48 @@ fn main() -> wry::Result<()> {
                     let _ = webview.evaluate_script(&script);
                 }
             }
+            Event::UserEvent(UserEvent::NavidromeTested(result)) => {
+                app_state.set_navidrome_test_result(result);
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::NavidromeHomeLoaded(result)) => {
+                match result {
+                    Ok(data) => app_state.set_navidrome_home_loaded(data),
+                    Err(err) => {
+                        eprintln!("Navidrome home error: {err}");
+                        app_state.set_navidrome_home_error(err);
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::NavidromeCollectionLoaded(result)) => {
+                match result {
+                    Ok(tracks) => app_state.set_navidrome_collection_loaded(tracks),
+                    Err(err) => {
+                        eprintln!("Navidrome collection error: {err}");
+                        app_state.set_navidrome_collection_loaded(Vec::new());
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::NavidromeSearchLoaded(result)) => {
+                match result {
+                    Ok(res) => app_state.set_navidrome_search_loaded(res),
+                    Err(err) => {
+                        eprintln!("Navidrome search error: {err}");
+                        app_state.set_navidrome_search_loaded(NavidromeSearchData::default());
+                    }
+                }
+                if let Ok(script) = ipc::build_state_script(&app_state) {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
             Event::UserEvent(UserEvent::TaskbarCommand(action)) => {
                 let name = match action {
                     TaskbarAction::Prev => "prev",
@@ -1097,6 +1246,187 @@ fn main() -> wry::Result<()> {
                     }
                     Ok(IpcOutcome::OpenExternalUrl(url)) => {
                         let _ = updater::open_external_url(&url);
+                    }
+                    Ok(IpcOutcome::SaveYtPrefs {
+                        share_yt_history,
+                        yt_premium_audio,
+                    }) => {
+                        if let Ok(mut cfg) = integrations_cfg.lock() {
+                            cfg.share_yt_history = share_yt_history;
+                            cfg.yt_premium_audio = yt_premium_audio;
+                            let _ = integrations::save_config(&cfg);
+                            ytmusic::set_yt_audio_prefs(share_yt_history, yt_premium_audio);
+                            app_state.set_integrations(cfg.to_public(discord_rpc.is_connected()));
+                        }
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                    }
+                    Ok(IpcOutcome::TestNavidrome {
+                        server_url,
+                        username,
+                        password_or_key,
+                    }) => {
+                        let effective_secret = if password_or_key.is_empty() {
+                            integrations_cfg
+                                .lock()
+                                .map(|g| g.navidrome.password_or_key.clone())
+                                .unwrap_or_default()
+                        } else {
+                            password_or_key
+                        };
+                        let probe = NavidromeConfig {
+                            enabled: true,
+                            server_url,
+                            username,
+                            password_or_key: effective_secret,
+                            stream_format: String::from("raw"),
+                        };
+                        app_state.set_navidrome_testing();
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = navidrome::ping(&probe);
+                            let _ = thread_proxy.send_event(UserEvent::NavidromeTested(res));
+                        });
+                    }
+                    Ok(IpcOutcome::SaveNavidromeConfig {
+                        server_url,
+                        username,
+                        password_or_key,
+                        stream_format,
+                    }) => {
+                        let nd_snapshot = if let Ok(mut cfg) = integrations_cfg.lock() {
+                            cfg.navidrome.server_url = navidrome::normalize_server_url(&server_url);
+                            cfg.navidrome.username = username.trim().to_string();
+                            if !password_or_key.is_empty() {
+                                cfg.navidrome.password_or_key = password_or_key;
+                            }
+                            cfg.navidrome.stream_format = match stream_format.as_str() {
+                                "mp3" | "opus" => stream_format,
+                                _ => String::from("raw"),
+                            };
+                            cfg.navidrome.enabled = !cfg.navidrome.server_url.is_empty()
+                                && !cfg.navidrome.username.is_empty()
+                                && !cfg.navidrome.password_or_key.is_empty();
+                            let _ = integrations::save_config(&cfg);
+                            app_state.set_integrations(cfg.to_public(discord_rpc.is_connected()));
+                            Some(cfg.navidrome.clone())
+                        } else {
+                            None
+                        };
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                        if let Some(nd_cfg) = nd_snapshot.filter(|c| c.is_configured()) {
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = navidrome::fetch_home(&nd_cfg);
+                                let _ = thread_proxy.send_event(UserEvent::NavidromeHomeLoaded(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::DisconnectNavidrome) => {
+                        if let Ok(mut cfg) = integrations_cfg.lock() {
+                            cfg.navidrome = NavidromeConfig::default();
+                            let _ = integrations::save_config(&cfg);
+                            app_state.clear_navidrome_data();
+                            app_state.set_integrations(cfg.to_public(discord_rpc.is_connected()));
+                        }
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                    }
+                    Ok(IpcOutcome::LoadNavidromeHome) => {
+                        let nd_cfg = integrations_cfg
+                            .lock()
+                            .map(|g| g.navidrome.clone())
+                            .unwrap_or_default();
+                        if nd_cfg.is_configured() {
+                            app_state.set_navidrome_home_loading();
+                            if let Ok(script) = ipc::build_state_script(&app_state) {
+                                let _ = webview.evaluate_script(&script);
+                            }
+                            let thread_proxy = bg_proxy.clone();
+                            std::thread::spawn(move || {
+                                let res = navidrome::fetch_home(&nd_cfg);
+                                let _ = thread_proxy.send_event(UserEvent::NavidromeHomeLoaded(res));
+                            });
+                        }
+                    }
+                    Ok(IpcOutcome::LoadNavidromeCollection { id, title }) => {
+                        let nd_cfg = integrations_cfg
+                            .lock()
+                            .map(|g| g.navidrome.clone())
+                            .unwrap_or_default();
+                        app_state.set_navidrome_collection_loading(title);
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = navidrome::fetch_collection(&nd_cfg, &id);
+                            let _ =
+                                thread_proxy.send_event(UserEvent::NavidromeCollectionLoaded(res));
+                        });
+                    }
+                    Ok(IpcOutcome::SearchNavidrome(query)) => {
+                        let nd_cfg = integrations_cfg
+                            .lock()
+                            .map(|g| g.navidrome.clone())
+                            .unwrap_or_default();
+                        app_state.set_navidrome_search_loading(query.clone());
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                        let thread_proxy = bg_proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = navidrome::search(&nd_cfg, &query);
+                            let _ = thread_proxy.send_event(UserEvent::NavidromeSearchLoaded(res));
+                        });
+                    }
+                    Ok(IpcOutcome::SaveDiscordConfig {
+                        enabled,
+                        custom_app_id,
+                    }) => {
+                        if let Ok(mut cfg) = integrations_cfg.lock() {
+                            cfg.discord.enabled = enabled;
+                            cfg.discord.custom_app_id = custom_app_id.trim().to_string();
+                            let _ = integrations::save_config(&cfg);
+                            discord_rpc.reconfigure(enabled, cfg.discord.custom_app_id.clone());
+                            app_state.set_integrations(cfg.to_public(discord_rpc.is_connected()));
+                        }
+                        if let Ok(script) = ipc::build_state_script(&app_state) {
+                            let _ = webview.evaluate_script(&script);
+                        }
+                    }
+                    Ok(IpcOutcome::UpdateNowPlaying {
+                        id,
+                        title,
+                        artist,
+                        album,
+                        cover_url,
+                        duration_s,
+                        position_s,
+                        is_playing,
+                        track_started,
+                    }) => {
+                        discord_rpc.update(NowPlayingPresence {
+                            title,
+                            artist,
+                            album,
+                            cover_url,
+                            duration_s,
+                            position_s,
+                            is_playing,
+                        });
+                        if track_started && !id.is_empty() && !id.starts_with("nd:") {
+                            std::thread::spawn(move || {
+                                ytmusic::report_playback_history(&id);
+                            });
+                        }
                     }
                     Ok(IpcOutcome::OpenLoginWindow) => {
                         if let Some((ref lw, _, silent)) = login_window {

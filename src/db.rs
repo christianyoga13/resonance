@@ -245,11 +245,24 @@ pub fn get_offline_fallback_tracks(conn: &Connection, limit: usize) -> rusqlite:
     Ok(rows.flatten().collect())
 }
 
-pub fn get_recent_video_ids(conn: &Connection, limit: usize) -> rusqlite::Result<HashSet<String>> {
+pub fn get_recent_played_pairs(
+    conn: &Connection,
+    limit: usize,
+) -> rusqlite::Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT video_id FROM play_event ORDER BY started_at DESC LIMIT ?1",
+        "SELECT e.video_id, COALESCE(t.title, ''), COALESCE(t.artist, '')
+         FROM play_event e
+         LEFT JOIN track t USING (video_id)
+         ORDER BY e.started_at DESC
+         LIMIT ?1",
     )?;
-    let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
+    let rows = stmt.query_map(params![limit as i64], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
     Ok(rows.flatten().collect())
 }
 
