@@ -306,6 +306,7 @@ document.addEventListener("click", (event) => {
   const aiItem = event.target.closest(".sidebar-playlist-item[data-ai-playlist-id]");
   if (aiItem) {
     window.currentPage = "AI Playlist";
+    syncGeminiButtonState();
     sendToRust({ action: "open_ai_playlist", id: aiItem.dataset.aiPlaylistId });
     if (window.renderAiPlaylistPage) {
       window.renderAiPlaylistPage(contentEl, window.__appState);
@@ -318,6 +319,7 @@ document.addEventListener("click", (event) => {
   const id = plItem.dataset.playlistId;
   const title = plItem.dataset.playlistTitle || "Playlist";
   window.currentPage = "Playlist";
+  syncGeminiButtonState();
   sendToRust({ action: "load_playlist", id, title });
 });
 
@@ -330,6 +332,13 @@ function syncGeminiButtonState() {
   geminiBtn?.classList.toggle("active", window.currentPage === "AI Playlist");
   settingsBtn?.classList.toggle("active", window.currentPage === "Settings");
   lyricsBtn?.classList.toggle("active", window.currentPage === "Lyrics");
+  document.querySelectorAll(".menu-item[data-page]").forEach((el) => {
+    const page = el.dataset.page;
+    const isActive =
+      window.currentPage === page ||
+      (window.currentPage === "Artist" && page === "Artists");
+    el.classList.toggle("active", isActive);
+  });
 }
 
 function requestLyricsForCurrentTrack() {
@@ -548,32 +557,91 @@ document.getElementById("btn-account-logout")?.addEventListener("click", () => {
 });
 
 const contentEl = document.querySelector(".content");
+const PAGE_STALE_MS = 10 * 60 * 1000;
+const pageLastFetched = {};
+
+function refreshPageData(label) {
+  const now = Date.now();
+  pageLastFetched[label] = now;
+  const st = window.__appState || {};
+
+  if (label === "Home" || label === "Made For You") {
+    if (!st.is_loading_home) sendToRust({ action: "load_home_tracks" });
+  } else if (label === "Discover") {
+    if (!st.is_loading_mood_genres) sendToRust({ action: "load_mood_genres" });
+  } else if (label === "New Releases") {
+    if (!st.is_loading_releases) sendToRust({ action: "load_new_releases" });
+  } else if (label === "Artists") {
+    if (!st.is_loading_artists) {
+      const names = window.collectSeedArtistNames?.(st) || [];
+      sendToRust({ action: "load_artists", names, force: true });
+    }
+  } else if (label === "Podcasts") {
+    if (!st.is_loading_podcasts) sendToRust({ action: "load_podcasts", query: null });
+  } else if (label === "Navidrome") {
+    if (!st.is_loading_navidrome) {
+      sendToRust({ action: "search_navidrome", query: "" });
+      sendToRust({ action: "load_navidrome_home" });
+    }
+  } else if (label === "Playlist" && st.active_playlist_id) {
+    if (!st.is_loading_playlist) {
+      sendToRust({
+        action: "load_playlist",
+        id: st.active_playlist_id,
+        title: st.active_playlist_title || "Playlist",
+      });
+    }
+  }
+}
+
+function maybeRefreshStale(label) {
+  const last = pageLastFetched[label];
+  if (!last) {
+    pageLastFetched[label] = Date.now();
+    return;
+  }
+  if (Date.now() - last > PAGE_STALE_MS) {
+    refreshPageData(label);
+  }
+}
 
 function showPage(label) {
   window.currentPage = label;
   syncGeminiButtonState();
   if (label === "Home" && window.renderHomePage) {
     window.renderHomePage(contentEl, window.__appState);
+    maybeRefreshStale("Home");
   } else if (label === "Discover" && window.renderDiscoverPage) {
     window.renderDiscoverPage(contentEl, window.__appState);
+    maybeRefreshStale("Discover");
   } else if (label === "New Releases" && window.renderNewReleasesPage) {
     window.renderNewReleasesPage(contentEl, window.__appState);
     if (!window.__appState?.new_releases?.length && !window.__appState?.is_loading_releases) {
+      pageLastFetched["New Releases"] = Date.now();
       sendToRust({ action: "load_new_releases" });
+    } else {
+      maybeRefreshStale("New Releases");
     }
   } else if (label === "Artists" && window.renderArtistsPage) {
     window.renderArtistsPage(contentEl, window.__appState);
     if (!window.__appState?.artist_sections?.length && !window.__appState?.is_loading_artists) {
+      pageLastFetched["Artists"] = Date.now();
       const names = window.collectSeedArtistNames?.(window.__appState) || [];
       sendToRust({ action: "load_artists", names, force: false });
+    } else {
+      maybeRefreshStale("Artists");
     }
   } else if (label === "Podcasts" && window.renderPodcastsPage) {
     window.renderPodcastsPage(contentEl, window.__appState);
     if (!window.__appState?.podcasts?.length && !window.__appState?.is_loading_podcasts) {
+      pageLastFetched["Podcasts"] = Date.now();
       sendToRust({ action: "load_podcasts", query: null });
+    } else {
+      maybeRefreshStale("Podcasts");
     }
   } else if (label === "Made For You" && window.renderMadeForYouPage) {
     window.renderMadeForYouPage(contentEl, window.__appState);
+    maybeRefreshStale("Home");
   } else if (label === "Navidrome" && window.renderNavidromePage) {
     window.resetNavidromeView?.();
     window.renderNavidromePage(contentEl, window.__appState);
@@ -582,7 +650,10 @@ function showPage(label) {
       ndHome &&
       (ndHome.songs?.length || ndHome.recent_albums?.length || ndHome.playlists?.length);
     if (!hasNd && !window.__appState?.is_loading_navidrome) {
+      pageLastFetched["Navidrome"] = Date.now();
       sendToRust({ action: "load_navidrome_home" });
+    } else {
+      maybeRefreshStale("Navidrome");
     }
   } else if (contentEl) {
     contentEl.innerHTML = `<h1 class="title-page">${label}</h1>`;
@@ -592,10 +663,23 @@ function showPage(label) {
 document.querySelectorAll(".menu-item").forEach((item) => {
   item.addEventListener("click", () => {
     const label = item.dataset.page || item.querySelector("span")?.textContent;
-    if (label) {
+    if (!label) return;
+    if (label === window.currentPage) {
+      contentEl?.scrollTo({ top: 0, behavior: "smooth" });
+      refreshPageData(label);
+    } else {
       showPage(label);
     }
   });
+});
+
+document.addEventListener("keydown", (event) => {
+  const isRefreshKey =
+    event.key === "F5" ||
+    ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "r");
+  if (!isRefreshKey) return;
+  event.preventDefault();
+  refreshPageData(window.currentPage || "Home");
 });
 
 window.onLanguageChanged = function () {

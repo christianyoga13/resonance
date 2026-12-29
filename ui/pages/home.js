@@ -467,18 +467,10 @@
     container.innerHTML = `
       <div class="home-header">
         <h1 class="title-page">${escapeHtml((window.t || ((k) => k))("home.title"))}</h1>
-        <button class="refresh-btn" id="home-refresh-btn" title="${escapeHtml((window.t || ((k) => k))("common.refresh"))}">
-          <i data-lucide="refresh-cw"></i>
-          <span>${escapeHtml((window.t || ((k) => k))("common.refresh"))}</span>
-        </button>
       </div>
       ${statusHtml}
       ${bodyHtml}
     `;
-
-    document.getElementById("home-refresh-btn")?.addEventListener("click", () => {
-      if (window.sendToRust) window.sendToRust({ action: "load_home_tracks" });
-    });
 
     document.getElementById("home-retry-btn")?.addEventListener("click", () => {
       if (window.sendToRust) window.sendToRust({ action: "load_home_tracks" });

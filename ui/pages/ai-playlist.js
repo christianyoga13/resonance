@@ -51,6 +51,7 @@
       `;
     }
 
+    const tr = window.t || ((k) => k);
     const tracks = Array.isArray(playlist.tracks) ? playlist.tracks : [];
     const heroArt = window.renderPlaylistArtwork
       ? window.renderPlaylistArtwork("", tracks, "lg", "wand-2")
@@ -66,7 +67,7 @@
             <div class="ai-result-actions">
               <button class="ai-play-all-btn" id="ai-play-all-btn">
                 <i data-lucide="play"></i>
-                <span>Play Queue</span>
+                <span>${escapeHtml(tr("common.play"))}</span>
               </button>
               <button class="refresh-btn" id="ai-delete-btn" title="Hapus AI playlist ini">
                 <i data-lucide="trash-2"></i>
@@ -76,8 +77,8 @@
         </div>
         <div class="track-list-header">
           <span class="col-num">#</span>
-          <span>Title</span>
-          <span class="col-album">Album</span>
+          <span>${escapeHtml(tr("common.title"))}</span>
+          <span class="col-album">${escapeHtml(tr("common.album"))}</span>
           <span class="col-duration"><i data-lucide="clock"></i></span>
         </div>
         <div class="track-list">
@@ -90,7 +91,7 @@
                     <i data-lucide="play" class="track-play-icon"></i>
                   </div>
                   <div class="track-main">
-                    <div class="track-thumb" style="background: #252a34;">
+                    <div class="track-thumb">
                       <i data-lucide="music"></i>
                       ${`<img class="cover-img" src="${escapeHtml(t.cover_url || `https://i.ytimg.com/vi/${encodeURIComponent(t.id)}/hqdefault.jpg`)}" alt="" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='https://i.ytimg.com/vi/${encodeURIComponent(t.id)}/hqdefault.jpg';}else{this.remove();}" />`}
                     </div>
@@ -138,10 +139,11 @@
       ? renderSkeletonRows()
       : renderResult(state.active_ai_playlist);
 
+    const tr = window.t || ((k) => k);
     container.innerHTML = `
       <div class="home-header">
         <div class="section-title-group">
-          <h1 class="title-page">AI Playlist Generator</h1>
+          <h1 class="title-page">${escapeHtml(tr("nav.ai_generator"))}</h1>
           <span class="section-badge">Gemini</span>
         </div>
       </div>

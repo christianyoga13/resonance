@@ -125,18 +125,9 @@
     container.innerHTML = `
       <div class="home-header">
         <h1 class="title-page">${escapeHtml(tr("artists.title"))}</h1>
-        <button class="refresh-btn" id="artists-refresh-btn" title="${escapeHtml(tr("common.refresh"))}">
-          <i data-lucide="refresh-cw"></i>
-          <span>${escapeHtml(tr("common.refresh"))}</span>
-        </button>
       </div>
       ${bodyHtml}
     `;
-
-    document.getElementById("artists-refresh-btn")?.addEventListener("click", () => {
-      const names = collectSeedArtistNames(window.__appState || state);
-      window.sendToRust?.({ action: "load_artists", names, force: true });
-    });
 
     container.querySelectorAll(".artist-card[data-artist-name]").forEach((card) => {
       const openArtist = () => {
@@ -531,10 +522,6 @@
     container.innerHTML = `
       <div class="home-header">
         <h1 class="title-page">${escapeHtml(tr("podcasts.title"))}</h1>
-        <button class="refresh-btn" id="podcasts-refresh-btn" title="${escapeHtml(tr("common.refresh"))}">
-          <i data-lucide="refresh-cw"></i>
-          <span>${escapeHtml(tr("common.refresh"))}</span>
-        </button>
       </div>
 
       <form class="search-bar" id="podcast-search-form" autocomplete="off">
@@ -551,11 +538,6 @@
 
       ${bodyHtml}
     `;
-
-    document.getElementById("podcasts-refresh-btn")?.addEventListener("click", () => {
-      lastPodcastQuery = "";
-      window.sendToRust?.({ action: "load_podcasts", query: null });
-    });
 
     document.getElementById("podcast-search-form")?.addEventListener("submit", (e) => {
       e.preventDefault();

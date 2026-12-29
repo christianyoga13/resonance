@@ -4,6 +4,17 @@ Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonanc
 
 ---
 
+## [v0.1.1-beta.5] — 2026-12-30 (Pre-release)
+
+### Peningkatan UI & Pengalaman Pengguna
+- **Unslop UI Redesign (9-Pass Polish):**
+  - **4-Step Ink-Slate Ramp:** Penyempurnaan permukaan gelap menjadi 4 tingkat kedalaman (`#0F131B` sidebar → `#141923` kanvas → `#1B2230` kartu/player → `#242D3E` raised/active) dengan 3 peran teks, warna semantik halus, dan tetap mempertahankan aksen khas Resonance (`#E0A48A`) serta konsistensi penuh pada Tray Popup.
+  - **Tipografi & Grid 4px:** Beralih ke **`Instrument Sans`** (UI) dan **`JetBrains Mono`** (`tabular-nums` untuk durasi, nomor track, frekuensi/gain EQ, versi, dan meta) dengan fallback sistem lokal saat offline, serta penyelarasan seluruh jarak & radius nested pada grid 4px (sidebar `240px`, player bar `72px`, kontrol `8px`, kartu `12px`).
+  - **Signature Active Indicator & Ikon Seragam:** Garis aksen vertikal `2px` pada menu navigasi aktif, playlist aktif, dan lagu yang sedang diputar, ikon Lucide seragam dengan ketebalan garis `1.5`, ikon *New Releases* baru (`disc-3`), label *sentence case*, serta satu kurva gerak halus tanpa efek zoom berlebihan.
+- **Smart Refresh Tanpa Tombol Header:** Menghapus tombol *Muat Ulang* yang mengganggu di header *Beranda*, *Rilis Baru*, *Artis*, *Podcast*, dan *Navidrome*. Penyegaran data kini bekerja alami lewat **klik ulang menu aktif di sidebar**, shortcut **`Ctrl+R` / `F5`** (tanpa memutus audio), dan **auto-refresh latar belakang** otomatis jika data sudah lebih dari 10 menit.
+
+---
+
 ## [v0.1.1-beta.4] — 2026-12-28 (Pre-release)
 
 ### Perbaikan
