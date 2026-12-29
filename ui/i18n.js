@@ -76,14 +76,14 @@
       // Home
       "home.title": "Beranda",
       "home.recently_played": "Baru Diputar",
-      "home.last_played": "TERAKHIR DIPUTAR",
+      "home.last_played": "Terakhir diputar",
       "home.mix_for_you": "Mix Untukmu",
       "home.quick_picks": "Pilihan Cepat",
-      "home.empty": "Belum ada lagu. Klik Muat Ulang untuk mengambil rekomendasi dari YouTube Music.",
+      "home.empty": "Belum ada lagu. Tekan Ctrl+R atau klik Beranda lagi untuk memuat rekomendasi dari YouTube Music.",
 
       // Discover
       "discover.title": "Jelajahi",
-      "discover.placeholder": "Cari judul lagu, artis, atau album...",
+      "discover.placeholder": "Cari lagu, artis, atau album",
       "discover.moods_genres": "Mood & Genre",
       "discover.search_results": "Hasil Pencarian",
       "discover.no_results": "Tidak ada hasil untuk \"{query}\".",
@@ -92,11 +92,11 @@
 
       // New Releases
       "releases.title": "Rilis Baru",
-      "releases.empty": "Belum ada rilis baru. Klik Muat Ulang untuk mencoba lagi.",
+      "releases.empty": "Belum ada rilis baru. Tekan Ctrl+R atau klik Rilis Baru lagi untuk mencoba lagi.",
 
       // Library (Artists, Podcasts, Made For You)
       "artists.title": "Artis",
-      "artists.empty": "Belum ada daftar artis. Klik Muat Ulang atau putar lagu terlebih dahulu.",
+      "artists.empty": "Belum ada daftar artis. Putar lagu terlebih dahulu atau tekan Ctrl+R untuk memuat ulang.",
       "artists.popular": "Populer",
       "artists.albums": "Album",
       "artists.singles": "Single & EP",
@@ -107,7 +107,7 @@
       "podcasts.title": "Podcast",
       "podcasts.episode": "Episode",
       "podcasts.show": "Acara",
-      "podcasts.placeholder": "Cari podcast atau topik (mis. teknologi, komedi, sejarah)...",
+      "podcasts.placeholder": "Cari podcast atau topik",
       "podcasts.empty": "Belum ada episode podcast ditemukan. Coba cari topik podcast di atas.",
       "mfy.title": "Dibuat Untukmu",
       "mfy.ai_mixes": "AI Mix",
@@ -128,20 +128,20 @@
       "settings.back": "Kembali ke Pengaturan",
       "settings.sound": "Suara & Equalizer",
       "settings.sound_short": "Suara",
-      "settings.sound_desc": "Equalizer 10-band, profil suara, & soft-limiter otomatis.",
+      "settings.sound_desc": "Equalizer 10-band, profil suara, & soft-limiter otomatis",
       "settings.playback": "Pemutaran",
-      "settings.playback_desc": "Autoplay, mode ulang, volume, & lanjutkan lagu terakhir.",
+      "settings.playback_desc": "Autoplay, mode ulang, volume, & lanjutkan lagu terakhir",
       "settings.mini": "Mini Player",
-      "settings.mini_desc": "Pilih tampilan Compact atau Cover Art Besar & selalu di atas.",
+      "settings.mini_desc": "Pilih tampilan Compact atau Cover Art Besar & selalu di atas",
       "settings.storage": "Penyimpanan & Riwayat",
-      "settings.storage_desc": "Riwayat putar lokal, cache audio sementara, & sinkronisasi.",
+      "settings.storage_desc": "Riwayat putar lokal, cache audio sementara, & sinkronisasi",
       "settings.updates": "Pembaruan & Jalur Beta",
       "settings.updates_short": "Pembaruan",
-      "settings.updates_desc": "Periksa pembaruan otomatis, pilih jalur Beta, & izin pasang update.",
+      "settings.updates_desc": "Periksa pembaruan otomatis, jalur Beta, & izin pasang update",
       "settings.language": "Bahasa",
-      "settings.language_desc": "Ubah bahasa tampilan aplikasi Resonance.",
+      "settings.language_desc": "Ubah bahasa tampilan aplikasi Resonance",
       "settings.account": "Akun & Integrasi",
-      "settings.account_desc": "YouTube Music, Navidrome, Discord Rich Presence, & Spotify.",
+      "settings.account_desc": "YouTube Music, Navidrome, Discord Rich Presence, & Spotify",
 
       // Settings: Playback
       "settings.autoplay": "Putar otomatis lagu berikutnya",
@@ -204,9 +204,9 @@
 
       // Settings: Sound / EQ
       "settings.eq_title": "Resonance Sound",
-      "settings.eq_desc": "Equalizer 10-band real-time dengan soft-limiter otomatis.",
-      "settings.eq_profile": "PROFIL SUARA",
-      "settings.eq_equaliser": "EQUALISER",
+      "settings.eq_desc": "Equalizer 10-band real-time dengan soft-limiter otomatis",
+      "settings.eq_profile": "Profil suara",
+      "settings.eq_equaliser": "Equaliser",
 
       // Settings: Language
       "settings.lang_label": "Pilih Bahasa",
@@ -331,14 +331,14 @@
       // Home
       "home.title": "Home",
       "home.recently_played": "Recently Played",
-      "home.last_played": "LAST PLAYED",
+      "home.last_played": "Last played",
       "home.mix_for_you": "Mix For You",
       "home.quick_picks": "Quick Picks",
-      "home.empty": "No tracks yet. Click Refresh to load recommendations from YouTube Music.",
+      "home.empty": "No tracks yet. Press Ctrl+R or click Home again to load recommendations from YouTube Music.",
 
       // Discover
       "discover.title": "Discover",
-      "discover.placeholder": "Search songs, artists, or albums...",
+      "discover.placeholder": "Search songs, artists, or albums",
       "discover.moods_genres": "Moods & Genres",
       "discover.search_results": "Search Results",
       "discover.no_results": "No results for \"{query}\".",
@@ -347,11 +347,11 @@
 
       // New Releases
       "releases.title": "New Releases",
-      "releases.empty": "No new releases yet. Click Refresh to try again.",
+      "releases.empty": "No new releases yet. Press Ctrl+R or click New Releases again to retry.",
 
       // Library (Artists, Podcasts, Made For You)
       "artists.title": "Artists",
-      "artists.empty": "No artists yet. Click Refresh or play a song first.",
+      "artists.empty": "No artists yet. Play a song first or press Ctrl+R to refresh.",
       "artists.popular": "Popular",
       "artists.albums": "Albums",
       "artists.singles": "Singles & EPs",
@@ -362,7 +362,7 @@
       "podcasts.title": "Podcasts",
       "podcasts.episode": "Episode",
       "podcasts.show": "Show",
-      "podcasts.placeholder": "Search podcasts or topics (e.g. tech, comedy, history)...",
+      "podcasts.placeholder": "Search podcasts or topics",
       "podcasts.empty": "No podcast episodes found. Try searching a topic above.",
       "mfy.title": "Made For You",
       "mfy.ai_mixes": "AI Mixes",
@@ -383,20 +383,20 @@
       "settings.back": "Back to Settings",
       "settings.sound": "Sound & Equalizer",
       "settings.sound_short": "Sound",
-      "settings.sound_desc": "10-band equalizer, sound profiles, & automatic soft-limiter.",
+      "settings.sound_desc": "10-band equalizer, sound profiles, & automatic soft-limiter",
       "settings.playback": "Playback",
-      "settings.playback_desc": "Autoplay, repeat mode, volume, & resume last track.",
+      "settings.playback_desc": "Autoplay, repeat mode, volume, & resume last track",
       "settings.mini": "Mini Player",
-      "settings.mini_desc": "Choose Compact or Cover Art layout & always on top.",
+      "settings.mini_desc": "Choose Compact or Cover Art layout & always on top",
       "settings.storage": "Storage & History",
-      "settings.storage_desc": "Local play history, temporary audio cache, & library sync.",
+      "settings.storage_desc": "Local play history, temporary audio cache, & library sync",
       "settings.updates": "Updates & Beta Channel",
       "settings.updates_short": "Updates",
-      "settings.updates_desc": "Automatic update check, Beta channel toggle, & install prompt.",
+      "settings.updates_desc": "Automatic update check, Beta channel toggle, & install prompt",
       "settings.language": "Language",
-      "settings.language_desc": "Change Resonance display language.",
+      "settings.language_desc": "Change Resonance display language",
       "settings.account": "Account & Integrations",
-      "settings.account_desc": "YouTube Music, Navidrome, Discord Rich Presence, & Spotify.",
+      "settings.account_desc": "YouTube Music, Navidrome, Discord Rich Presence, & Spotify",
 
       // Settings: Playback
       "settings.autoplay": "Autoplay next track",
@@ -459,9 +459,9 @@
 
       // Settings: Sound / EQ
       "settings.eq_title": "Resonance Sound",
-      "settings.eq_desc": "Real-time 10-band equalizer with automatic soft-limiter.",
-      "settings.eq_profile": "SOUND PROFILE",
-      "settings.eq_equaliser": "EQUALISER",
+      "settings.eq_desc": "Real-time 10-band equalizer with automatic soft-limiter",
+      "settings.eq_profile": "Sound profile",
+      "settings.eq_equaliser": "Equaliser",
 
       // Settings: Language
       "settings.lang_label": "Choose Language",

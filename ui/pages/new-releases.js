@@ -274,18 +274,10 @@
     container.innerHTML = `
       <div class="home-header">
         <h1 class="title-page">${escapeHtml(tr("releases.title"))}</h1>
-        <button class="refresh-btn" id="releases-refresh-btn" title="${escapeHtml(tr("common.refresh"))}">
-          <i data-lucide="refresh-cw"></i>
-          <span>${escapeHtml(tr("common.refresh"))}</span>
-        </button>
       </div>
       ${statusHtml}
       ${bodyHtml}
     `;
-
-    document.getElementById("releases-refresh-btn")?.addEventListener("click", () => {
-      if (window.sendToRust) window.sendToRust({ action: "load_new_releases" });
-    });
 
     document.getElementById("releases-retry-btn")?.addEventListener("click", () => {
       if (window.sendToRust) window.sendToRust({ action: "load_new_releases" });
