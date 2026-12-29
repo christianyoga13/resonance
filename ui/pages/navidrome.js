@@ -206,10 +206,6 @@
     container.innerHTML = `
       <div class="home-header">
         <h1 class="title-page">Navidrome</h1>
-        <button class="refresh-btn" id="nd-refresh-btn" title="${escapeHtml(tr("common.refresh"))}">
-          <i data-lucide="refresh-cw"></i>
-          <span>${escapeHtml(tr("common.refresh"))}</span>
-        </button>
       </div>
 
       <form class="search-bar" id="nd-search-form" autocomplete="off">
@@ -226,11 +222,6 @@
 
       ${bodyHtml}
     `;
-
-    document.getElementById("nd-refresh-btn")?.addEventListener("click", () => {
-      window.sendToRust?.({ action: "search_navidrome", query: "" });
-      window.sendToRust?.({ action: "load_navidrome_home" });
-    });
 
     document.getElementById("nd-search-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
