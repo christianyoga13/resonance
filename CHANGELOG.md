@@ -4,6 +4,19 @@ Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonanc
 
 ---
 
+## [v0.1.1-beta.6] — 2027-01-02 (Pre-release)
+
+### Fitur Baru
+- **Latar Belakang Adaptif Cover & Irama Audio (Main App + Mini Player):** Mengekstrak 3 warna harmonis dari cover lagu aktif secara otomatis dan menggerakkan cahaya latar secara halus mengikuti energi bass & mid/vokal real-time lewat Web Audio `AnalyserNode` — aktif di jendela utama maupun **Mini Player** (*Compact* & *Cover Art*), hemat daya saat dijeda/di-tray, dan bisa diaktifkan/dimatikan lewat **Pengaturan → Pemutaran → Latar adaptif cover lagu**.
+
+### Perbaikan Performa Audio
+- **Streaming & Transisi Lagu Instan (Tanpa Jeda Tengah Lagu):**
+  - Menaikkan ukuran chunk streaming dari `256 KB` → **`1 MB`** dengan **RAM Chunk Cache** + **Background Lookahead** (chunk `N+1` otomatis diunduh ke RAM sebelum chunk `N` selesai diputar).
+  - Prefetch non-blocking kini memanaskan **URL + 1 MB chunk pertama** untuk **2 lagu berikutnya**, **lagu Shuffle berikutnya**, serta **hover-intent prefetch** saat kursor diarahkan ke lagu.
+  - Menambahkan debounce indikator *"Memuat audio..."* sehingga transisi cepat tidak lagi mengedipkan teks loading.
+
+---
+
 ## [v0.1.1-beta.5] — 2026-12-30 (Pre-release)
 
 ### Peningkatan UI & Pengalaman Pengguna
