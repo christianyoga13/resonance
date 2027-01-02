@@ -62,6 +62,8 @@
   let mediaSourceNode = null;
   let eqFilterNodes = [];
   let eqLimiterNode = null;
+  let analyserNode = null;
+  let analyserData = null;
   let eqRoutingEnabled = null;
 
   function saveEqState() {
@@ -95,11 +97,17 @@
       eqLimiterNode.attack.value = 0.003;
       eqLimiterNode.release.value = 0.15;
 
+      analyserNode = audioCtx.createAnalyser();
+      analyserNode.fftSize = 128;
+      analyserNode.smoothingTimeConstant = 0.82;
+      analyserData = new Uint8Array(analyserNode.frequencyBinCount);
+
       for (let i = 0; i < eqFilterNodes.length - 1; i++) {
         eqFilterNodes[i].connect(eqFilterNodes[i + 1]);
       }
       eqFilterNodes[eqFilterNodes.length - 1].connect(eqLimiterNode);
-      eqLimiterNode.connect(audioCtx.destination);
+      eqLimiterNode.connect(analyserNode);
+      analyserNode.connect(audioCtx.destination);
 
       eqRoutingEnabled = null;
       applyEqAudioState();
@@ -110,6 +118,8 @@
       mediaSourceNode = null;
       eqFilterNodes = [];
       eqLimiterNode = null;
+      analyserNode = null;
+      analyserData = null;
       return false;
     }
   }
@@ -132,6 +142,8 @@
       } catch (_) {}
       if (eqState.enabled && eqFilterNodes.length > 0) {
         mediaSourceNode.connect(eqFilterNodes[0]);
+      } else if (analyserNode) {
+        mediaSourceNode.connect(analyserNode);
       } else {
         mediaSourceNode.connect(audioCtx.destination);
       }
@@ -194,6 +206,7 @@
     repeat: "all", // "off" | "all" | "one"
     shuffle: false,
     rememberPlayback: true,
+    ambientBackground: true,
   };
 
   function loadSettings() {
@@ -223,6 +236,7 @@
       // Abaikan jika storage tidak tersedia
     }
     syncModeButtons();
+    syncAmbientPreference();
     return { ...playerSettings };
   };
 
@@ -261,7 +275,283 @@
   let pendingSeekTime = 0;
   let lastSaveMs = 0;
   let audioRetryCount = 0;
-  const prefetchedIds = new Set();
+  let loadingStatusTimer = null;
+  let plannedShuffleNextIdx = null;
+  const prefetchedIds = new Map();
+  const PREFETCH_CLIENT_TTL_MS = 12 * 60 * 1000;
+
+  // Cover-reactive & audio-synced ambient background
+  const ambientOrb1 = document.getElementById("ambient-orb-1");
+  const ambientOrb2 = document.getElementById("ambient-orb-2");
+  const ambientOrb3 = document.getElementById("ambient-orb-3");
+  const coverPaletteCache = new Map();
+  let ambientRafId = null;
+  let ambientPhase = 0;
+  let smoothBass = 0;
+  let smoothMid = 0;
+  let lastAmbientCover = "";
+
+  function rgbToHsl(r, g, b) {
+    r /= 255;
+    g /= 255;
+    b /= 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    let h = 0;
+    let s = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+      else if (max === g) h = ((b - r) / d + 2) / 6;
+      else h = ((r - g) / d + 4) / 6;
+    }
+    return [h, s, l];
+  }
+
+  function hslToRgbCss(h, s, l) {
+    const hue2rgb = (p, q, t) => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const r = Math.round(hue2rgb(p, q, h + 1 / 3) * 255);
+    const g = Math.round(hue2rgb(p, q, h) * 255);
+    const b = Math.round(hue2rgb(p, q, h - 1 / 3) * 255);
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+
+  function applyAmbientPalette(palette) {
+    if (!palette || palette.length < 3) return;
+    const root = document.documentElement;
+    root.style.setProperty("--ambient-c1", palette[0]);
+    root.style.setProperty("--ambient-c2", palette[1]);
+    root.style.setProperty("--ambient-c3", palette[2]);
+    document.body.classList.add("has-ambient");
+  }
+
+  function extractCoverPalette(coverUrl) {
+    if (!coverUrl || playerSettings.ambientBackground === false) return;
+    if (coverUrl === lastAmbientCover) return;
+    lastAmbientCover = coverUrl;
+
+    if (coverPaletteCache.has(coverUrl)) {
+      applyAmbientPalette(coverPaletteCache.get(coverUrl));
+      return;
+    }
+
+    const proxySrc = coverUrl.startsWith("http")
+      ? `cover-proxy?url=${encodeURIComponent(coverUrl)}`
+      : coverUrl;
+
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        const size = 24;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, size, size);
+        const { data } = ctx.getImageData(0, 0, size, size);
+
+        // Bucket pixels by hue (12 buckets) weighted by saturation & mid-lightness
+        const buckets = Array.from({ length: 12 }, () => ({ w: 0, h: 0, s: 0, l: 0 }));
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let count = 0;
+
+        for (let i = 0; i < data.length; i += 4) {
+          const a = data[i + 3];
+          if (a < 180) continue;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          sumR += r;
+          sumG += g;
+          sumB += b;
+          count += 1;
+
+          const [h, s, l] = rgbToHsl(r, g, b);
+          if (l < 0.08 || l > 0.92) continue;
+          const weight = (s * 1.8 + 0.15) * (1 - Math.abs(l - 0.5) * 1.1);
+          const idx = Math.min(11, Math.floor(h * 12));
+          buckets[idx].w += weight;
+          buckets[idx].h += h * weight;
+          buckets[idx].s += s * weight;
+          buckets[idx].l += l * weight;
+        }
+
+        const ranked = buckets
+          .map((b, i) => ({ ...b, idx: i }))
+          .filter((b) => b.w > 0.5)
+          .sort((a, b) => b.w - a.w);
+
+        let c1;
+        let c2;
+        let c3;
+
+        if (ranked.length > 0) {
+          const primary = ranked[0];
+          const h1 = primary.h / primary.w;
+          const s1 = Math.max(0.38, Math.min(0.78, primary.s / primary.w));
+          const l1 = Math.max(0.36, Math.min(0.56, primary.l / primary.w));
+          c1 = hslToRgbCss(h1, s1, l1);
+
+          const secondary =
+            ranked.find((b) => {
+              const dist = Math.abs(b.idx - primary.idx);
+              return Math.min(dist, 12 - dist) >= 2;
+            }) || ranked[1];
+
+          if (secondary) {
+            const h2 = secondary.h / secondary.w;
+            const s2 = Math.max(0.34, Math.min(0.74, secondary.s / secondary.w));
+            const l2 = Math.max(0.32, Math.min(0.52, secondary.l / secondary.w));
+            c2 = hslToRgbCss(h2, s2, l2);
+          } else {
+            c2 = hslToRgbCss((h1 + 0.11) % 1, Math.max(0.3, s1 * 0.9), Math.max(0.3, l1 - 0.06));
+          }
+
+          c3 = hslToRgbCss((h1 + 0.52) % 1, Math.max(0.28, s1 * 0.72), 0.34);
+        } else if (count > 0) {
+          const [h, s, l] = rgbToHsl(sumR / count, sumG / count, sumB / count);
+          c1 = hslToRgbCss(h, Math.max(0.22, s), Math.max(0.34, Math.min(0.5, l)));
+          c2 = hslToRgbCss((h + 0.12) % 1, Math.max(0.2, s), 0.36);
+          c3 = hslToRgbCss((h + 0.5) % 1, 0.22, 0.3);
+        } else {
+          return;
+        }
+
+        const palette = [c1, c2, c3];
+        if (coverPaletteCache.size > 48) {
+          const firstKey = coverPaletteCache.keys().next().value;
+          if (firstKey) coverPaletteCache.delete(firstKey);
+        }
+        coverPaletteCache.set(coverUrl, palette);
+        if (lastAmbientCover === coverUrl) {
+          applyAmbientPalette(palette);
+        }
+      } catch (_) {}
+    };
+    img.src = proxySrc;
+  }
+
+  function stopAmbientLoop() {
+    if (ambientRafId !== null) {
+      cancelAnimationFrame(ambientRafId);
+      ambientRafId = null;
+    }
+    smoothBass = 0;
+    smoothMid = 0;
+    if (ambientOrb1) ambientOrb1.style.transform = "translate3d(0, 0, 0) scale(1)";
+    if (ambientOrb2) ambientOrb2.style.transform = "translate3d(0, 0, 0) scale(1)";
+    if (ambientOrb3) ambientOrb3.style.transform = "translate3d(0, 0, 0) scale(1)";
+  }
+
+  function startAmbientLoop() {
+    if (ambientRafId !== null) return;
+    if (playerSettings.ambientBackground === false) return;
+    if (!audio || audio.paused || document.visibilityState === "hidden") return;
+
+    const tick = () => {
+      if (
+        playerSettings.ambientBackground === false ||
+        !audio ||
+        audio.paused ||
+        document.visibilityState === "hidden"
+      ) {
+        ambientRafId = null;
+        return;
+      }
+
+      let rawBass = 0;
+      let rawMid = 0;
+      if (analyserNode && analyserData) {
+        analyserNode.getByteFrequencyData(analyserData);
+        for (let i = 0; i < 6 && i < analyserData.length; i++) {
+          rawBass += analyserData[i];
+        }
+        rawBass /= 6 * 255;
+
+        const midEnd = Math.min(26, analyserData.length);
+        for (let i = 6; i < midEnd; i++) {
+          rawMid += analyserData[i];
+        }
+        rawMid /= Math.max(1, midEnd - 6) * 255;
+      }
+
+      smoothBass = smoothBass * 0.78 + rawBass * 0.22;
+      smoothMid = smoothMid * 0.82 + rawMid * 0.18;
+      ambientPhase += 0.012 + smoothBass * 0.032;
+
+      const isMini = document.body.classList.contains("mini");
+      const drift = isMini ? 14 : 36;
+      const x1 = Math.sin(ambientPhase * 0.7) * drift;
+      const y1 = Math.cos(ambientPhase * 0.5) * (drift * 0.75);
+      const s1 = 1 + smoothBass * 0.26;
+
+      const x2 = Math.cos(ambientPhase * 0.6) * drift;
+      const y2 = Math.sin(ambientPhase * 0.8) * (drift * 0.8);
+      const s2 = 1 + smoothMid * 0.24;
+
+      const x3 = Math.sin(ambientPhase * 0.45 + 1.8) * (drift * 0.9);
+      const y3 = Math.cos(ambientPhase * 0.55 + 0.9) * (drift * 0.65);
+      const s3 = 1 + (smoothBass * 0.14 + smoothMid * 0.14);
+
+      if (ambientOrb1) {
+        ambientOrb1.style.transform = `translate3d(${x1.toFixed(1)}px, ${y1.toFixed(1)}px, 0) scale(${s1.toFixed(3)})`;
+        ambientOrb1.style.opacity = ((isMini ? 0.34 : 0.2) + smoothBass * (isMini ? 0.2 : 0.16)).toFixed(3);
+      }
+      if (ambientOrb2) {
+        ambientOrb2.style.transform = `translate3d(${x2.toFixed(1)}px, ${y2.toFixed(1)}px, 0) scale(${s2.toFixed(3)})`;
+        ambientOrb2.style.opacity = ((isMini ? 0.28 : 0.16) + smoothMid * (isMini ? 0.2 : 0.15)).toFixed(3);
+      }
+      if (ambientOrb3) {
+        ambientOrb3.style.transform = `translate3d(${x3.toFixed(1)}px, ${y3.toFixed(1)}px, 0) scale(${s3.toFixed(3)})`;
+        ambientOrb3.style.opacity = ((isMini ? 0.18 : 0.11) + (smoothBass + smoothMid) * 0.08).toFixed(3);
+      }
+
+      ambientRafId = requestAnimationFrame(tick);
+    };
+
+    ambientRafId = requestAnimationFrame(tick);
+  }
+
+  function syncAmbientPreference() {
+    const enabled = playerSettings.ambientBackground !== false;
+    document.body.classList.toggle("ambient-off", !enabled);
+    if (!enabled) {
+      stopAmbientLoop();
+    } else {
+      if (currentTrack) {
+        const url = resolvedCoverUrl(currentTrack);
+        if (url) {
+          lastAmbientCover = "";
+          extractCoverPalette(url);
+        }
+      }
+      if (audio && !audio.paused) {
+        startAmbientLoop();
+      }
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      stopAmbientLoop();
+    } else if (audio && !audio.paused && playerSettings.ambientBackground !== false) {
+      startAmbientLoop();
+    }
+  });
 
   // Smart Radio & listening tracker state
   let radioReqId = 0;
@@ -528,7 +818,7 @@
       waitingForRadio = false;
       playTrackFromQueue(currentIndex + 1);
     } else if (currentIndex + 1 < queue.length) {
-      prefetchTrack(queue[currentIndex + 1]?.id);
+      prefetchUpcomingTracks();
     }
   };
 
@@ -564,10 +854,79 @@
   }
 
   function prefetchTrack(trackId) {
-    if (!trackId || prefetchedIds.has(trackId)) return;
-    prefetchedIds.add(trackId);
+    if (!trackId || String(trackId).startsWith("nd:")) return;
+    const prev = prefetchedIds.get(trackId);
+    if (prev && Date.now() - prev < PREFETCH_CLIENT_TTL_MS) return;
+    prefetchedIds.set(trackId, Date.now());
+    if (prefetchedIds.size > 64) {
+      const firstKey = prefetchedIds.keys().next().value;
+      if (firstKey) prefetchedIds.delete(firstKey);
+    }
     if (window.sendToRust) {
       window.sendToRust({ action: "prefetch_track", id: trackId });
+    }
+  }
+
+  function clearLoadingStatusTimer() {
+    if (loadingStatusTimer !== null) {
+      clearTimeout(loadingStatusTimer);
+      loadingStatusTimer = null;
+    }
+  }
+
+  function scheduleLoadingStatus(message, delayMs) {
+    clearLoadingStatusTimer();
+    const targetId = currentTrack?.id;
+    loadingStatusTimer = setTimeout(() => {
+      loadingStatusTimer = null;
+      if (currentTrack?.id === targetId && audio && (audio.readyState < 3 || audio.paused)) {
+        artistEl.textContent = message;
+      }
+    }, delayMs);
+  }
+
+  function computeShuffleCandidate() {
+    if (queue.length <= 1) return 0;
+    const candidates = [];
+    for (let i = 0; i < queue.length; i++) {
+      if (i === currentIndex || playedQueueIndices.has(i)) continue;
+      if (radioContext.kind === "radio" && i < currentIndex) continue;
+      candidates.push(i);
+    }
+    if (candidates.length > 0) {
+      return candidates[Math.floor(Math.random() * candidates.length)];
+    }
+    if (radioContext.kind === "radio" && currentIndex + 1 < queue.length) {
+      return currentIndex + 1;
+    }
+    const fallback = [];
+    for (let i = 0; i < queue.length; i++) {
+      if (i !== currentIndex) fallback.push(i);
+    }
+    return fallback.length > 0 ? fallback[Math.floor(Math.random() * fallback.length)] : 0;
+  }
+
+  function prefetchUpcomingTracks() {
+    if (queue.length <= 1) return;
+    if (playerSettings.shuffle) {
+      if (
+        plannedShuffleNextIdx === null ||
+        plannedShuffleNextIdx === currentIndex ||
+        plannedShuffleNextIdx >= queue.length
+      ) {
+        plannedShuffleNextIdx = computeShuffleCandidate();
+      }
+      if (queue[plannedShuffleNextIdx]?.id) {
+        prefetchTrack(queue[plannedShuffleNextIdx].id);
+      }
+      return;
+    }
+    plannedShuffleNextIdx = null;
+    const next1 = queue[(currentIndex + 1) % queue.length];
+    if (next1?.id && next1.id !== currentTrack?.id) prefetchTrack(next1.id);
+    if (queue.length > 2) {
+      const next2 = queue[(currentIndex + 2) % queue.length];
+      if (next2?.id && next2.id !== currentTrack?.id) prefetchTrack(next2.id);
     }
   }
 
@@ -639,6 +998,16 @@
   function pickNextIndex(step) {
     if (queue.length <= 1) return 0;
     if (playerSettings.shuffle && step > 0) {
+      if (
+        plannedShuffleNextIdx !== null &&
+        plannedShuffleNextIdx !== currentIndex &&
+        plannedShuffleNextIdx >= 0 &&
+        plannedShuffleNextIdx < queue.length
+      ) {
+        const chosen = plannedShuffleNextIdx;
+        plannedShuffleNextIdx = null;
+        return chosen;
+      }
       const candidates = [];
       for (let i = 0; i < queue.length; i++) {
         if (i === currentIndex || playedQueueIndices.has(i)) continue;
@@ -663,7 +1032,10 @@
   }
 
   window.toggleShuffle = function () {
-    return window.updatePlayerSettings({ shuffle: !playerSettings.shuffle });
+    const res = window.updatePlayerSettings({ shuffle: !playerSettings.shuffle });
+    plannedShuffleNextIdx = null;
+    prefetchUpcomingTracks();
+    return res;
   };
 
   window.cycleRepeatMode = function () {
@@ -728,6 +1100,9 @@
     if (window.lucide) window.lucide.createIcons();
     highlightActiveTrack();
     syncLikeButton();
+    if (coverSrc) {
+      extractCoverPalette(coverSrc);
+    }
 
     if (window.currentPage === "Lyrics") {
       window.requestLyricsForCurrentTrack?.();
@@ -754,8 +1129,13 @@
     if (!isRetry) audioRetryCount = 0;
     pendingSeekTime = Number.isFinite(resumeAtSeconds) && resumeAtSeconds > 0 ? resumeAtSeconds : 0;
     loadedTrackId = currentTrack.id;
+    plannedShuffleNextIdx = null;
 
-    artistEl.textContent = isRetry ? "Menyambung ulang audio..." : "Memuat audio...";
+    // Keep artist name visible immediately; only show loading text if fetch takes > 450ms
+    scheduleLoadingStatus(
+      isRetry ? "Menyambung ulang audio..." : "Memuat audio...",
+      isRetry ? 150 : 450
+    );
     if (pendingSeekTime === 0) {
       currentTimeEl.textContent = "0:00";
       seekBar.value = 0;
@@ -767,17 +1147,13 @@
       ? `navidrome-stream/${encodeURIComponent(currentTrack.id.slice(3))}${cacheBust}`
       : `stream/${encodeURIComponent(currentTrack.id)}${cacheBust}`;
     audio.play().catch((err) => {
+      clearLoadingStatusTimer();
       console.error("Gagal memutar audio:", err);
       artistEl.textContent = "Gagal memutar lagu (coba lagu lain atau login)";
       setButtonIcon(playBtn, "play");
     });
 
-    if (queue.length > 1) {
-      const nextTrack = queue[(currentIndex + 1) % queue.length];
-      if (nextTrack?.id && !nextTrack.id.startsWith("nd:")) {
-        prefetchTrack(nextTrack.id);
-      }
-    }
+    prefetchUpcomingTracks();
 
     if (!isRetry) {
       pushNowPlayingToRust(true, true);
@@ -958,6 +1334,22 @@
 
   window.highlightActiveTrack = highlightActiveTrack;
 
+  // Hover-intent prefetch: warm stream URL + first 1MB chunk before user clicks
+  let hoverPrefetchTimer = null;
+  document.addEventListener("pointerover", (event) => {
+    const el = event.target.closest?.(
+      ".song-card[data-track-id], .track-row[data-track-id], .recent-hero[data-track-id], .row-card[data-track-id]"
+    );
+    if (!el) return;
+    const id = el.dataset.trackId;
+    if (!id || id === currentTrack?.id || id.startsWith("nd:")) return;
+    if (hoverPrefetchTimer) clearTimeout(hoverPrefetchTimer);
+    hoverPrefetchTimer = setTimeout(() => {
+      hoverPrefetchTimer = null;
+      prefetchTrack(id);
+    }, 160);
+  });
+
   document.addEventListener("click", (event) => {
     const cardOrRow = event.target.closest(
       ".song-card[data-track-id], .track-row[data-track-id], .recent-hero[data-track-id], .row-card[data-track-id]"
@@ -1020,24 +1412,33 @@
     pendingSeekTime = 0;
   });
 
+  audio?.addEventListener("canplay", () => {
+    clearLoadingStatusTimer();
+    if (currentTrack) artistEl.textContent = currentTrack.artist || "YouTube Music";
+  });
   audio?.addEventListener("waiting", () => {
-    if (currentTrack) artistEl.textContent = "Memuat audio...";
+    if (currentTrack) {
+      scheduleLoadingStatus("Memuat audio...", 500);
+    }
   });
   audio?.addEventListener("playing", () => {
+    clearLoadingStatusTimer();
     if (currentTrack) artistEl.textContent = currentTrack.artist || "YouTube Music";
     setButtonIcon(playBtn, "pause");
+    startAmbientLoop();
   });
   audio?.addEventListener("play", () => {
-    if (eqState.enabled || audioCtx) {
-      initAudioEqGraph();
-      applyEqAudioState();
-    }
+    initAudioEqGraph();
+    applyEqAudioState();
     setButtonIcon(playBtn, "pause");
+    startAmbientLoop();
     window.sendToRust?.({ action: "playback_state", is_playing: true });
     pushNowPlayingToRust(true, false);
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   });
   audio?.addEventListener("pause", () => {
+    clearLoadingStatusTimer();
+    stopAmbientLoop();
     setButtonIcon(playBtn, "play");
     window.sendToRust?.({ action: "playback_state", is_playing: false });
     pushNowPlayingToRust(false, false);
@@ -1265,4 +1666,5 @@
 
   restoreLastPlayback();
   syncModeButtons();
+  syncAmbientPreference();
 })();

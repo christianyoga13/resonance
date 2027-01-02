@@ -92,6 +92,30 @@ struct SavedWindowGeometry {
     maximized: bool,
 }
 
+fn percent_decode_simple(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 // Debug reads from disk for live-reload; release embeds assets into the binary.
 fn serve_ui_asset(path: &str) -> Response<Cow<'static, [u8]>> {
     #[cfg(debug_assertions)]
@@ -500,6 +524,33 @@ fn main() -> wry::Result<()> {
                                 .body(Cow::Owned(err.into_bytes()))
                                 .expect("gagal membangun response error stream Navidrome")
                         }
+                    };
+                    responder.respond(response);
+                });
+                return;
+            }
+
+            if path == "/cover-proxy" {
+                let query = request.uri().query().unwrap_or("");
+                let target_url = query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("url="))
+                    .map(percent_decode_simple)
+                    .unwrap_or_default();
+
+                std::thread::spawn(move || {
+                    let response = match ytmusic::fetch_cover_proxy(&target_url) {
+                        Ok((ct, bytes)) => Response::builder()
+                            .status(200)
+                            .header(CONTENT_TYPE, ct)
+                            .header("Cache-Control", "public, max-age=86400")
+                            .body(Cow::Owned(bytes))
+                            .expect("gagal membangun response cover proxy"),
+                        Err(_) => Response::builder()
+                            .status(404)
+                            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                            .body(Cow::Borrowed(b"Not Found" as &[u8]))
+                            .expect("gagal membangun response 404 cover proxy"),
                     };
                     responder.respond(response);
                 });

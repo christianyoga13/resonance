@@ -23,10 +23,12 @@ const INNERTUBE_BASE: &str = "https://music.youtube.com/youtubei/v1";
 const YT_PLAYER_ENDPOINT: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const SONGS_FILTER_PARAM: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
 const MAX_SONG_DURATION_SECS: f32 = 10.0 * 60.0;
-const CHUNK_READ_BYTES: u64 = 256 * 1024;
+const CHUNK_READ_BYTES: u64 = 1024 * 1024;
 const MAX_CACHED_AUDIO_FILES: usize = 40;
+const MAX_RAM_CHUNKS: usize = 16;
 const UNPLAYABLE_TTL: Duration = Duration::from_secs(10 * 60);
 const DIRECT_STREAM_TTL: Duration = Duration::from_secs(20 * 60);
+const RAM_CHUNK_TTL: Duration = Duration::from_secs(15 * 60);
 
 struct DirectStreamEntry {
     url: String,
@@ -35,10 +37,135 @@ struct DirectStreamEntry {
     created_at: Instant,
 }
 
+#[derive(Clone)]
+struct CachedChunkEntry {
+    response: AudioResponse,
+    total_size: Option<u64>,
+    created_at: Instant,
+}
+
 static DIRECT_STREAM_CACHE: OnceLock<Mutex<HashMap<String, DirectStreamEntry>>> = OnceLock::new();
+static STREAM_CHUNK_CACHE: OnceLock<Mutex<HashMap<(String, u64), CachedChunkEntry>>> =
+    OnceLock::new();
+static INFLIGHT_CHUNKS: OnceLock<Mutex<HashSet<(String, u64)>>> = OnceLock::new();
 
 fn direct_stream_cache() -> &'static Mutex<HashMap<String, DirectStreamEntry>> {
     DIRECT_STREAM_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn stream_chunk_cache() -> &'static Mutex<HashMap<(String, u64), CachedChunkEntry>> {
+    STREAM_CHUNK_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn inflight_chunks() -> &'static Mutex<HashSet<(String, u64)>> {
+    INFLIGHT_CHUNKS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn parse_total_from_content_range(cr: Option<&str>) -> Option<u64> {
+    let raw = cr?;
+    let (_, total_str) = raw.rsplit_once('/')?;
+    total_str.trim().parse::<u64>().ok()
+}
+
+fn cache_stream_chunk(video_id: &str, start: u64, resp: &AudioResponse) {
+    let total_size = parse_total_from_content_range(resp.content_range.as_deref());
+    if let Ok(mut cache) = stream_chunk_cache().lock() {
+        if cache.len() >= MAX_RAM_CHUNKS
+            && let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, v)| v.created_at)
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest_key);
+        }
+        cache.insert(
+            (video_id.to_string(), start),
+            CachedChunkEntry {
+                response: resp.clone(),
+                total_size,
+                created_at: Instant::now(),
+            },
+        );
+    }
+}
+
+fn lookup_cached_chunk(video_id: &str, req_start: u64, req_end: Option<u64>) -> Option<AudioResponse> {
+    let entry = {
+        let mut cache = stream_chunk_cache().lock().ok()?;
+        let e = cache.get(&(video_id.to_string(), req_start)).cloned();
+        if let Some(ref item) = e
+            && item.created_at.elapsed() >= RAM_CHUNK_TTL
+        {
+            cache.remove(&(video_id.to_string(), req_start));
+            return None;
+        }
+        e?
+    };
+
+    match req_end {
+        None => Some(entry.response),
+        Some(end) => {
+            if end < req_start {
+                return None;
+            }
+            let needed_len = (end - req_start + 1) as usize;
+            if needed_len == entry.response.bytes.len() {
+                return Some(entry.response);
+            }
+            if needed_len < entry.response.bytes.len() {
+                let slice = entry.response.bytes[..needed_len].to_vec();
+                let total_part = entry
+                    .total_size
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "*".to_string());
+                return Some(AudioResponse {
+                    status: 206,
+                    content_type: entry.response.content_type,
+                    content_range: Some(format!("bytes {req_start}-{end}/{total_part}")),
+                    accept_ranges: entry.response.accept_ranges,
+                    bytes: slice,
+                });
+            }
+            None
+        }
+    }
+}
+
+fn spawn_chunk_lookahead(video_id: String, next_start: u64) {
+    if let Ok(cache) = stream_chunk_cache().lock()
+        && let Some(e) = cache.get(&(video_id.clone(), next_start))
+        && e.created_at.elapsed() < RAM_CHUNK_TTL
+    {
+        return;
+    }
+
+    let key = (video_id.clone(), next_start);
+    {
+        let Ok(mut inflight) = inflight_chunks().lock() else {
+            return;
+        };
+        if !inflight.insert(key.clone()) {
+            return;
+        }
+    }
+
+    std::thread::spawn(move || {
+        let _ = prefetch_single_chunk(&video_id, next_start);
+        if let Ok(mut inflight) = inflight_chunks().lock() {
+            inflight.remove(&key);
+        }
+    });
+}
+
+fn prefetch_single_chunk(video_id: &str, start: u64) -> Result<(), String> {
+    let (url, ua, mime) = resolve_direct_stream(video_id)?;
+    let client = build_http_client(15)?;
+    let end = start + CHUNK_READ_BYTES - 1;
+    let range = format!("bytes={start}-{end}");
+    let resp = try_fetch_stream_chunk(client, &url, &ua, &mime, &range)
+        .map_err(|s| format!("HTTP {s}"))?;
+    cache_stream_chunk(video_id, start, &resp);
+    Ok(())
 }
 
 // Per-video lock so concurrent <audio> range requests only spawn one yt-dlp download.
@@ -59,10 +186,13 @@ static YT_PREMIUM_AUDIO: AtomicBool = AtomicBool::new(false);
 pub fn set_yt_audio_prefs(share_history: bool, premium_audio: bool) {
     SHARE_YT_HISTORY.store(share_history, Ordering::Relaxed);
     let prev_prem = YT_PREMIUM_AUDIO.swap(premium_audio, Ordering::Relaxed);
-    if prev_prem != premium_audio
-        && let Ok(mut cache) = direct_stream_cache().lock()
-    {
-        cache.clear();
+    if prev_prem != premium_audio {
+        if let Ok(mut cache) = direct_stream_cache().lock() {
+            cache.clear();
+        }
+        if let Ok(mut chunks) = stream_chunk_cache().lock() {
+            chunks.clear();
+        }
     }
 }
 
@@ -158,13 +288,23 @@ fn prefetch_sender() -> mpsc::Sender<String> {
     let mutex = PREFETCH_TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<String>();
         std::thread::spawn(move || {
-            let mut seen = HashSet::new();
+            let mut recent: HashMap<String, Instant> = HashMap::new();
             while let Ok(video_id) = rx.recv() {
-                if seen.insert(video_id.clone()) {
-                    if resolve_direct_stream(&video_id).is_err() {
-                        let _ = ensure_cached_audio(&video_id);
-                    }
+                let already_warm = recent
+                    .get(&video_id)
+                    .map(|t| t.elapsed() < RAM_CHUNK_TTL)
+                    .unwrap_or(false);
+                if already_warm {
+                    continue;
                 }
+                recent.insert(video_id.clone(), Instant::now());
+                if recent.len() > 64 {
+                    recent.retain(|_, t| t.elapsed() < RAM_CHUNK_TTL);
+                }
+
+                // Resolve URL + warm chunk 0 into RAM so playback starts in 0ms.
+                // Never block the prefetch queue on slow yt-dlp downloads.
+                let _ = prefetch_single_chunk(&video_id, 0);
             }
         });
         Mutex::new(tx)
@@ -479,6 +619,7 @@ pub fn clear_state_cache() {
 }
 
 /// Response audio stream mentah untuk diteruskan ke `<audio>` di WebView.
+#[derive(Clone)]
 pub struct AudioResponse {
     pub status: u16,
     pub content_type: String,
@@ -2007,21 +2148,38 @@ fn resolve_direct_stream(video_id: &str) -> Result<(String, String, String), Str
     Err("Direct InnerTube tidak tersedia untuk lagu ini".to_string())
 }
 
-fn normalize_direct_range(range_header: Option<&str>) -> String {
+fn parse_requested_range(range_header: Option<&str>) -> (u64, Option<u64>, String) {
     match range_header {
-        None => format!("bytes=0-{}", CHUNK_READ_BYTES - 1),
+        None => (0, None, format!("bytes=0-{}", CHUNK_READ_BYTES - 1)),
         Some(raw) => {
             let trimmed = raw.trim();
             if let Some(rest) = trimmed.strip_prefix("bytes=")
                 && let Some((start_str, end_str)) = rest.split_once('-')
-                && end_str.is_empty()
                 && let Ok(start) = start_str.parse::<u64>()
             {
-                let end = start + CHUNK_READ_BYTES - 1;
-                return format!("bytes={start}-{end}");
+                if end_str.is_empty() {
+                    let end = start + CHUNK_READ_BYTES - 1;
+                    return (start, None, format!("bytes={start}-{end}"));
+                }
+                if let Ok(end) = end_str.parse::<u64>() {
+                    return (start, Some(end), format!("bytes={start}-{end}"));
+                }
             }
-            trimmed.to_string()
+            (0, None, trimmed.to_string())
         }
+    }
+}
+
+fn schedule_next_chunk_if_needed(video_id: &str, start: u64, resp: &AudioResponse) {
+    if resp.bytes.is_empty() {
+        return;
+    }
+    let next_start = start + resp.bytes.len() as u64;
+    let total = parse_total_from_content_range(resp.content_range.as_deref());
+    if let Some(t) = total
+        && next_start < t
+    {
+        spawn_chunk_lookahead(video_id.to_string(), next_start);
     }
 }
 
@@ -2079,8 +2237,17 @@ fn fetch_direct_innertube_stream(
     video_id: &str,
     range_header: Option<&str>,
 ) -> Result<AudioResponse, String> {
+    let (req_start, req_end, range) = parse_requested_range(range_header);
+
+    // 0ms RAM cache hit (from prefetch or lookahead)!
+    if let Some(cached) = lookup_cached_chunk(video_id, req_start, req_end) {
+        if req_end.is_none() {
+            schedule_next_chunk_if_needed(video_id, req_start, &cached);
+        }
+        return Ok(cached);
+    }
+
     let client = build_http_client(15)?;
-    let range = normalize_direct_range(range_header);
 
     let cached_entry = direct_stream_cache()
         .lock()
@@ -2094,7 +2261,13 @@ fn fetch_direct_innertube_stream(
 
     if let Some((url, ua, mime)) = cached_entry {
         match try_fetch_stream_chunk(client, &url, &ua, &mime, &range) {
-            Ok(resp) => return Ok(resp),
+            Ok(resp) => {
+                if req_end.is_none() {
+                    cache_stream_chunk(video_id, req_start, &resp);
+                    schedule_next_chunk_if_needed(video_id, req_start, &resp);
+                }
+                return Ok(resp);
+            }
             Err(_) => {
                 if let Ok(mut cache) = direct_stream_cache().lock() {
                     cache.remove(video_id);
@@ -2123,6 +2296,10 @@ fn fetch_direct_innertube_stream(
                             created_at: Instant::now(),
                         },
                     );
+                }
+                if req_end.is_none() {
+                    cache_stream_chunk(video_id, req_start, &resp);
+                    schedule_next_chunk_if_needed(video_id, req_start, &resp);
                 }
                 return Ok(resp);
             }
@@ -2404,6 +2581,36 @@ pub fn prefetch_stream_url(video_id: &str) {
     if !video_id.is_empty() {
         let _ = prefetch_sender().send(video_id.to_string());
     }
+}
+
+pub fn fetch_cover_proxy(url: &str) -> Result<(String, Vec<u8>), String> {
+    let allowed = url.starts_with("https://lh3.googleusercontent.com/")
+        || url.starts_with("https://i.ytimg.com/")
+        || url.starts_with("https://yt3.googleusercontent.com/")
+        || url.starts_with("https://yt3.ggpht.com/");
+    if !allowed {
+        return Err("Host cover tidak diizinkan".to_string());
+    }
+    let client = http_client()?;
+    let res = client
+        .get(url)
+        .header("User-Agent", "Mozilla/5.0")
+        .send()
+        .map_err(|e| format!("Gagal memuat cover: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("HTTP {}", res.status().as_u16()));
+    }
+    let ct = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_string();
+    let bytes = res
+        .bytes()
+        .map_err(|e| format!("Gagal membaca bytes cover: {e}"))?
+        .to_vec();
+    Ok((ct, bytes))
 }
 
 // InnerTube WEB_REMIX response parsers
