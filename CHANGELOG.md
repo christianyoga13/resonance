@@ -4,6 +4,29 @@ Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonanc
 
 ---
 
+## [v0.1.1] — 2027-01-02 (Stable Release)
+
+Rilis stabil **v0.1.1** menggabungkan seluruh fitur baru, penyempurnaan antarmuka, dan peningkatan performa audio dari rangkaian pra-rilis `v0.1.1-beta.1` hingga `v0.1.1-beta.6`:
+
+### Fitur Baru
+- **Full-Window Liquid Ambient Background (Main App + Mini Player):** Mengekstrak 5 warna harmonis dari cover lagu aktif ke dalam *liquid mesh* yang mengalir menyeluruh ke segala sisi (sidebar, kanvas utama, player bar, serta **Mini Player** *Compact* & *Cover Art*) dan bereaksi real-time terhadap **Bass (+ beat-kick)**, **Mid**, dan **Treble** via Web Audio `AnalyserNode`. Dapat diaktifkan/dimatikan di **Pengaturan → Pemutaran → Latar adaptif cover lagu**.
+- **Settings → Account & Integrations:**
+  - **Navidrome / Subsonic:** Hubungkan server musik self-hosted cukup dengan **Server URL + API Key** (Username opsional), lengkap dengan *Test Connection*, pilihan kualitas streaming, dan halaman koleksi **Navidrome** di sidebar.
+  - **Discord Rich Presence:** Menampilkan lagu yang sedang diputar, cover album, dan progress waktu secara real-time di profil Discord.
+  - **Preferensi YouTube Music:** Toggle *Share Listening Activity to YouTube* dan *YouTube Premium Audio* (~256 kbps Opus/AAC).
+- **Custom System Tray Popup & Close-to-Tray (Windows):** Menekan **`×`** atau `Alt+F4` menyembunyikan jendela ke *Show hidden icons* agar musik tetap berjalan. Klik kanan ikon tray membuka kartu kontrol cepat bertema Resonance (*Prev / Play-Pause / Next, Like, Mute, Mini Player, Open, Quit*).
+- **Tombol Like (♥) Terpadu:** Tersedia di Player Bar, Mini Player (*Compact* & *Cover Art*), dan Tray Popup — tersinkron ke lokal, Smart Radio, serta **Liked Music** YouTube Music.
+
+### Peningkatan UI & Pengalaman Pengguna
+- **Unslop UI Redesign:** Ramp 4 tingkat ink-slate yang lebih tenang dengan aksen khas Resonance (`#E0A48A`), tipografi **`Instrument Sans`** + **`JetBrains Mono`** (`tabular-nums`), grid 4px, nested radius konsisten, indikator aktif garis vertikal `2px`, ikon Lucide seragam (`stroke-width: 1.5`), dan ikon aplikasi *rounded-square badge* agar tajam di taskbar/tray.
+- **Smart Refresh Tanpa Tombol Header:** Menghapus tombol *Muat Ulang* dari header halaman — penyegaran kini berjalan lewat klik ulang menu aktif di sidebar, `Ctrl+R` / `F5` (tanpa memutus audio), dan auto-refresh latar belakang saat data >10 menit.
+
+### Perbaikan Performa Audio & Smart Radio
+- **Streaming & Transisi Lagu Instan:** Ukuran chunk dinaikkan ke **`1 MB`** dengan **RAM Chunk Cache** + **Background Lookahead** (chunk berikutnya otomatis siap di RAM), prefetch non-blocking untuk 2 lagu berikutnya + Shuffle + hover-intent, serta debounce indikator loading agar transisi mulus tanpa jeda tengah lagu.
+- **Koherensi & Anti-Duplikat Smart Radio:** Menjaga rekomendasi *Up Next* tetap setia pada vibe/genre lagu seed sambil memblokir pengulangan lagu yang sama (lintas `videoId` YouTube, riwayat SQLite, sesi aktif, dan mode Shuffle).
+
+---
+
 ## [v0.1.1-beta.6] — 2027-01-02 (Pre-release)
 
 ### Fitur Baru
