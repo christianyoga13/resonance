@@ -98,8 +98,8 @@
       eqLimiterNode.release.value = 0.15;
 
       analyserNode = audioCtx.createAnalyser();
-      analyserNode.fftSize = 128;
-      analyserNode.smoothingTimeConstant = 0.82;
+      analyserNode.fftSize = 256;
+      analyserNode.smoothingTimeConstant = 0.72;
       analyserData = new Uint8Array(analyserNode.frequencyBinCount);
 
       for (let i = 0; i < eqFilterNodes.length - 1; i++) {
@@ -280,16 +280,33 @@
   const prefetchedIds = new Map();
   const PREFETCH_CLIENT_TTL_MS = 12 * 60 * 1000;
 
-  // Cover-reactive & audio-synced ambient background
-  const ambientOrb1 = document.getElementById("ambient-orb-1");
-  const ambientOrb2 = document.getElementById("ambient-orb-2");
-  const ambientOrb3 = document.getElementById("ambient-orb-3");
+  // Full-window fluid liquid ambient background reactive to Bass, Mid, and Treble
+  const ambientCanvas = document.getElementById("ambient-canvas");
+  const ambientCtx = ambientCanvas ? ambientCanvas.getContext("2d") : null;
+  if (ambientCanvas) {
+    ambientCanvas.width = 160;
+    ambientCanvas.height = 100;
+  }
   const coverPaletteCache = new Map();
   let ambientRafId = null;
-  let ambientPhase = 0;
+  let ambientTime = 0;
   let smoothBass = 0;
   let smoothMid = 0;
+  let smoothTreble = 0;
+  let bassAvg = 0;
+  let bassKick = 0;
   let lastAmbientCover = "";
+  let paletteTransitioning = false;
+
+  // 5 RGB tuples: [baseDark, primary, secondary, tertiary, trebleHighlight]
+  let currentPalette = [
+    [15, 20, 32],
+    [42, 54, 78],
+    [52, 42, 68],
+    [34, 58, 72],
+    [160, 128, 112],
+  ];
+  let targetPalette = currentPalette.map((c) => c.slice());
 
   function rgbToHsl(r, g, b) {
     r /= 255;
@@ -310,7 +327,7 @@
     return [h, s, l];
   }
 
-  function hslToRgbCss(h, s, l) {
+  function hslToRgbTuple(h, s, l) {
     const hue2rgb = (p, q, t) => {
       if (t < 0) t += 1;
       if (t > 1) t -= 1;
@@ -321,19 +338,151 @@
     };
     const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
     const p = 2 * l - q;
-    const r = Math.round(hue2rgb(p, q, h + 1 / 3) * 255);
-    const g = Math.round(hue2rgb(p, q, h) * 255);
-    const b = Math.round(hue2rgb(p, q, h - 1 / 3) * 255);
-    return `rgb(${r}, ${g}, ${b})`;
+    return [
+      Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+      Math.round(hue2rgb(p, q, h) * 255),
+      Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+    ];
+  }
+
+  function drawLiquidFrame() {
+    if (!ambientCtx || !ambientCanvas) return;
+    const w = ambientCanvas.width;
+    const h = ambientCanvas.height;
+
+    // Smoothly morph currentPalette toward targetPalette
+    let maxDiff = 0;
+    for (let i = 0; i < 5; i++) {
+      for (let ch = 0; ch < 3; ch++) {
+        const diff = targetPalette[i][ch] - currentPalette[i][ch];
+        if (Math.abs(diff) > maxDiff) maxDiff = Math.abs(diff);
+        currentPalette[i][ch] += diff * 0.08;
+      }
+    }
+    paletteTransitioning = maxDiff > 0.6;
+
+    const [base, c1, c2, c3, hi] = currentPalette;
+
+    // Deep tinted base covering every edge of the window
+    ambientCtx.globalCompositeOperation = "source-over";
+    ambientCtx.fillStyle = `rgb(${Math.round(base[0])}, ${Math.round(base[1])}, ${Math.round(base[2])})`;
+    ambientCtx.fillRect(0, 0, w, h);
+
+    // Organic liquid mesh blobs distributed across ALL 4 corners, sides, and center
+    const t = ambientTime;
+    const bassBoost = smoothBass * 0.55 + bassKick * 0.75;
+    const midSwirl = smoothMid * 1.15;
+    const trebleGlow = smoothTreble;
+
+    const blobs = [
+      // Top-left & sidebar flow (Bass-driven primary)
+      {
+        x: w * (0.14 + Math.sin(t * 0.42) * 0.14 + Math.cos(t * 0.25) * 0.05),
+        y: h * (0.18 + Math.cos(t * 0.36) * 0.16),
+        rx: w * (0.42 + bassBoost * 0.18),
+        ry: h * (0.48 + bassBoost * 0.2),
+        rot: t * 0.18 + midSwirl * 0.6,
+        col: c1,
+        alpha: 0.58 + bassBoost * 0.22,
+      },
+      // Bottom-left & sidebar lower flow (Secondary)
+      {
+        x: w * (0.18 + Math.cos(t * 0.38 + 1.4) * 0.16),
+        y: h * (0.86 + Math.sin(t * 0.31 + 0.8) * 0.14),
+        rx: w * (0.44 + smoothMid * 0.16),
+        ry: h * (0.46 + bassBoost * 0.15),
+        rot: -t * 0.15 + midSwirl * 0.5,
+        col: c2,
+        alpha: 0.52 + smoothMid * 0.24,
+      },
+      // Top-right flow (Secondary + Mid curl)
+      {
+        x: w * (0.86 + Math.cos(t * 0.45 + 2.2) * 0.15),
+        y: h * (0.16 + Math.sin(t * 0.4 + 1.1) * 0.16),
+        rx: w * (0.46 + smoothMid * 0.2),
+        ry: h * (0.44 + smoothMid * 0.16),
+        rot: t * 0.22 - midSwirl * 0.7,
+        col: c2,
+        alpha: 0.54 + smoothMid * 0.24,
+      },
+      // Bottom-right flow (Primary + Bass swell)
+      {
+        x: w * (0.84 + Math.sin(t * 0.34 + 3.1) * 0.16),
+        y: h * (0.84 + Math.cos(t * 0.39 + 2.0) * 0.15),
+        rx: w * (0.48 + bassBoost * 0.2),
+        ry: h * (0.46 + bassBoost * 0.18),
+        rot: -t * 0.2 + bassKick * 0.5,
+        col: c1,
+        alpha: 0.56 + bassBoost * 0.24,
+      },
+      // Center-left liquid ribbon (Mid/Vocal wave)
+      {
+        x: w * (0.46 + Math.sin(t * 0.58 + 0.6) * 0.22),
+        y: h * (0.48 + Math.cos(t * 0.52 + 1.7) * 0.22),
+        rx: w * (0.44 + smoothMid * 0.22),
+        ry: h * (0.34 + smoothBass * 0.16),
+        rot: t * 0.32 + midSwirl,
+        col: c3,
+        alpha: 0.46 + smoothMid * 0.26,
+      },
+      // Treble shimmer crest 1 (high-frequency sparkle & ripple)
+      {
+        x: w * (0.64 + Math.cos(t * 0.85 + 0.4) * 0.26),
+        y: h * (0.32 + Math.sin(t * 0.78 + 2.4) * 0.24),
+        rx: w * (0.28 + trebleGlow * 0.24),
+        ry: h * (0.24 + trebleGlow * 0.22),
+        rot: -t * 0.45 + trebleGlow * 1.1,
+        col: hi,
+        alpha: 0.18 + trebleGlow * 0.42,
+      },
+      // Treble shimmer crest 2 (counter-phase edge ripple)
+      {
+        x: w * (0.32 + Math.sin(t * 0.92 + 3.8) * 0.24),
+        y: h * (0.68 + Math.cos(t * 0.84 + 1.2) * 0.22),
+        rx: w * (0.26 + trebleGlow * 0.22),
+        ry: h * (0.22 + trebleGlow * 0.2),
+        rot: t * 0.5 - trebleGlow * 0.9,
+        col: hi,
+        alpha: 0.15 + trebleGlow * 0.38,
+      },
+    ];
+
+    ambientCtx.globalCompositeOperation = "screen";
+    for (const b of blobs) {
+      ambientCtx.save();
+      ambientCtx.translate(b.x, b.y);
+      ambientCtx.rotate(b.rot);
+      ambientCtx.scale(1, b.ry / Math.max(1, b.rx));
+      const grad = ambientCtx.createRadialGradient(0, 0, 0, 0, 0, b.rx);
+      const r = Math.round(b.col[0]);
+      const g = Math.round(b.col[1]);
+      const bl = Math.round(b.col[2]);
+      const a = Math.min(0.95, Math.max(0.05, b.alpha));
+      grad.addColorStop(0, `rgba(${r}, ${g}, ${bl}, ${a.toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(${r}, ${g}, ${bl}, ${(a * 0.45).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${r}, ${g}, ${bl}, 0)`);
+      ambientCtx.fillStyle = grad;
+      ambientCtx.beginPath();
+      ambientCtx.arc(0, 0, b.rx, 0, Math.PI * 2);
+      ambientCtx.fill();
+      ambientCtx.restore();
+    }
+
+    // Subtle tactile bass vibration + treble micro-shimmer on the canvas layer
+    const pulseScale = 1 + bassKick * 0.045 + smoothBass * 0.025;
+    const vibX = Math.sin(t * 14) * (bassKick * 3.5 + smoothTreble * 1.4);
+    const vibY = Math.cos(t * 11) * (bassKick * 2.8 + smoothTreble * 1.2);
+    ambientCanvas.style.transform = `translate3d(${vibX.toFixed(2)}px, ${vibY.toFixed(2)}px, 0) scale(${pulseScale.toFixed(4)})`;
   }
 
   function applyAmbientPalette(palette) {
-    if (!palette || palette.length < 3) return;
-    const root = document.documentElement;
-    root.style.setProperty("--ambient-c1", palette[0]);
-    root.style.setProperty("--ambient-c2", palette[1]);
-    root.style.setProperty("--ambient-c3", palette[2]);
+    if (!palette || palette.length < 5) return;
+    targetPalette = palette.map((c) => c.slice());
+    paletteTransitioning = true;
     document.body.classList.add("has-ambient");
+    if (ambientRafId === null) {
+      startAmbientLoop(true);
+    }
   }
 
   function extractCoverPalette(coverUrl) {
@@ -354,7 +503,7 @@
     img.onload = () => {
       try {
         const canvas = document.createElement("canvas");
-        const size = 24;
+        const size = 28;
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -370,8 +519,7 @@
         let count = 0;
 
         for (let i = 0; i < data.length; i += 4) {
-          const a = data[i + 3];
-          if (a < 180) continue;
+          if (data[i + 3] < 180) continue;
           const r = data[i];
           const g = data[i + 1];
           const b = data[i + 2];
@@ -381,8 +529,8 @@
           count += 1;
 
           const [h, s, l] = rgbToHsl(r, g, b);
-          if (l < 0.08 || l > 0.92) continue;
-          const weight = (s * 1.8 + 0.15) * (1 - Math.abs(l - 0.5) * 1.1);
+          if (l < 0.06 || l > 0.94) continue;
+          const weight = (s * 2.1 + 0.14) * (1 - Math.abs(l - 0.5) * 1.05);
           const idx = Math.min(11, Math.floor(h * 12));
           buckets[idx].w += weight;
           buckets[idx].h += h * weight;
@@ -392,46 +540,64 @@
 
         const ranked = buckets
           .map((b, i) => ({ ...b, idx: i }))
-          .filter((b) => b.w > 0.5)
+          .filter((b) => b.w > 0.4)
           .sort((a, b) => b.w - a.w);
 
-        let c1;
-        let c2;
-        let c3;
+        let baseDark;
+        let primaryCol;
+        let secondaryCol;
+        let tertiaryCol;
+        let highlightCol;
 
         if (ranked.length > 0) {
-          const primary = ranked[0];
-          const h1 = primary.h / primary.w;
-          const s1 = Math.max(0.38, Math.min(0.78, primary.s / primary.w));
-          const l1 = Math.max(0.36, Math.min(0.56, primary.l / primary.w));
-          c1 = hslToRgbCss(h1, s1, l1);
+          const p = ranked[0];
+          const h1 = p.h / p.w;
+          const s1 = Math.max(0.45, Math.min(0.85, p.s / p.w));
+          const l1 = Math.max(0.36, Math.min(0.54, p.l / p.w));
 
-          const secondary =
+          baseDark = hslToRgbTuple(h1, Math.min(0.42, s1 * 0.6), 0.11);
+          primaryCol = hslToRgbTuple(h1, s1, l1);
+
+          const sec =
             ranked.find((b) => {
-              const dist = Math.abs(b.idx - primary.idx);
+              const dist = Math.abs(b.idx - p.idx);
               return Math.min(dist, 12 - dist) >= 2;
             }) || ranked[1];
 
-          if (secondary) {
-            const h2 = secondary.h / secondary.w;
-            const s2 = Math.max(0.34, Math.min(0.74, secondary.s / secondary.w));
-            const l2 = Math.max(0.32, Math.min(0.52, secondary.l / secondary.w));
-            c2 = hslToRgbCss(h2, s2, l2);
+          if (sec) {
+            const h2 = sec.h / sec.w;
+            const s2 = Math.max(0.42, Math.min(0.82, sec.s / sec.w));
+            const l2 = Math.max(0.34, Math.min(0.52, sec.l / sec.w));
+            secondaryCol = hslToRgbTuple(h2, s2, l2);
           } else {
-            c2 = hslToRgbCss((h1 + 0.11) % 1, Math.max(0.3, s1 * 0.9), Math.max(0.3, l1 - 0.06));
+            secondaryCol = hslToRgbTuple((h1 + 0.12) % 1, Math.max(0.36, s1 * 0.9), Math.max(0.32, l1 - 0.05));
           }
 
-          c3 = hslToRgbCss((h1 + 0.52) % 1, Math.max(0.28, s1 * 0.72), 0.34);
+          const ter = ranked.find((b) => b !== p && b !== sec);
+          if (ter) {
+            tertiaryCol = hslToRgbTuple(
+              ter.h / ter.w,
+              Math.max(0.38, Math.min(0.76, ter.s / ter.w)),
+              Math.max(0.32, Math.min(0.48, ter.l / ter.w))
+            );
+          } else {
+            tertiaryCol = hslToRgbTuple((h1 + 0.54) % 1, Math.max(0.34, s1 * 0.78), 0.36);
+          }
+
+          highlightCol = hslToRgbTuple((h1 + 0.06) % 1, Math.min(0.9, s1 + 0.12), Math.min(0.68, l1 + 0.16));
         } else if (count > 0) {
           const [h, s, l] = rgbToHsl(sumR / count, sumG / count, sumB / count);
-          c1 = hslToRgbCss(h, Math.max(0.22, s), Math.max(0.34, Math.min(0.5, l)));
-          c2 = hslToRgbCss((h + 0.12) % 1, Math.max(0.2, s), 0.36);
-          c3 = hslToRgbCss((h + 0.5) % 1, 0.22, 0.3);
+          const sat = Math.max(0.28, s);
+          baseDark = hslToRgbTuple(h, sat * 0.5, 0.1);
+          primaryCol = hslToRgbTuple(h, sat, Math.max(0.34, Math.min(0.5, l)));
+          secondaryCol = hslToRgbTuple((h + 0.14) % 1, sat, 0.38);
+          tertiaryCol = hslToRgbTuple((h + 0.5) % 1, sat * 0.85, 0.32);
+          highlightCol = hslToRgbTuple((h + 0.05) % 1, Math.min(0.6, sat + 0.15), 0.58);
         } else {
           return;
         }
 
-        const palette = [c1, c2, c3];
+        const palette = [baseDark, primaryCol, secondaryCol, tertiaryCol, highlightCol];
         if (coverPaletteCache.size > 48) {
           const firstKey = coverPaletteCache.keys().next().value;
           if (firstKey) coverPaletteCache.delete(firstKey);
@@ -452,75 +618,72 @@
     }
     smoothBass = 0;
     smoothMid = 0;
-    if (ambientOrb1) ambientOrb1.style.transform = "translate3d(0, 0, 0) scale(1)";
-    if (ambientOrb2) ambientOrb2.style.transform = "translate3d(0, 0, 0) scale(1)";
-    if (ambientOrb3) ambientOrb3.style.transform = "translate3d(0, 0, 0) scale(1)";
+    smoothTreble = 0;
+    bassKick = 0;
+    if (ambientCanvas) {
+      ambientCanvas.style.transform = "translate3d(0, 0, 0) scale(1)";
+    }
   }
 
-  function startAmbientLoop() {
+  function startAmbientLoop(allowStaticMorph = false) {
     if (ambientRafId !== null) return;
     if (playerSettings.ambientBackground === false) return;
-    if (!audio || audio.paused || document.visibilityState === "hidden") return;
+    if (document.visibilityState === "hidden") return;
+    const isPlaying = Boolean(audio && !audio.paused);
+    if (!isPlaying && !allowStaticMorph) return;
 
     const tick = () => {
-      if (
-        playerSettings.ambientBackground === false ||
-        !audio ||
-        audio.paused ||
-        document.visibilityState === "hidden"
-      ) {
+      if (playerSettings.ambientBackground === false || document.visibilityState === "hidden") {
         ambientRafId = null;
         return;
       }
+      const playingNow = Boolean(audio && !audio.paused);
 
       let rawBass = 0;
       let rawMid = 0;
-      if (analyserNode && analyserData) {
+      let rawTreble = 0;
+
+      if (playingNow && analyserNode && analyserData) {
         analyserNode.getByteFrequencyData(analyserData);
-        for (let i = 0; i < 6 && i < analyserData.length; i++) {
-          rawBass += analyserData[i];
-        }
-        rawBass /= 6 * 255;
+        const len = analyserData.length; // 128 bins (~187Hz/bin at 48kHz)
 
-        const midEnd = Math.min(26, analyserData.length);
-        for (let i = 6; i < midEnd; i++) {
-          rawMid += analyserData[i];
-        }
-        rawMid /= Math.max(1, midEnd - 6) * 255;
+        // Bass: ~20Hz - 560Hz (bins 0..3)
+        const bassEnd = Math.min(4, len);
+        for (let i = 0; i < bassEnd; i++) rawBass += analyserData[i];
+        rawBass /= Math.max(1, bassEnd) * 255;
+
+        // Mid: ~560Hz - 3kHz (bins 4..16)
+        const midEnd = Math.min(17, len);
+        for (let i = bassEnd; i < midEnd; i++) rawMid += analyserData[i];
+        rawMid /= Math.max(1, midEnd - bassEnd) * 255;
+
+        // Treble: ~3kHz - 12kHz (bins 17..64)
+        const trebleEnd = Math.min(64, len);
+        for (let i = midEnd; i < trebleEnd; i++) rawTreble += analyserData[i];
+        rawTreble /= Math.max(1, trebleEnd - midEnd) * 255;
       }
 
-      smoothBass = smoothBass * 0.78 + rawBass * 0.22;
-      smoothMid = smoothMid * 0.82 + rawMid * 0.18;
-      ambientPhase += 0.012 + smoothBass * 0.032;
+      // Fast-attack / smooth-decay envelopes so kick drums, vocals, and hi-hats pop naturally
+      smoothBass += (rawBass - smoothBass) * (rawBass > smoothBass ? 0.45 : 0.12);
+      smoothMid += (rawMid - smoothMid) * (rawMid > smoothMid ? 0.36 : 0.1);
+      smoothTreble += (rawTreble - smoothTreble) * (rawTreble > smoothTreble ? 0.5 : 0.15);
 
-      const isMini = document.body.classList.contains("mini");
-      const drift = isMini ? 14 : 36;
-      const x1 = Math.sin(ambientPhase * 0.7) * drift;
-      const y1 = Math.cos(ambientPhase * 0.5) * (drift * 0.75);
-      const s1 = 1 + smoothBass * 0.26;
+      // Transient beat-kick detector on bass
+      bassAvg = bassAvg * 0.94 + rawBass * 0.06;
+      const instantKick = Math.max(0, (rawBass - bassAvg) * 2.4);
+      bassKick += (instantKick - bassKick) * (instantKick > bassKick ? 0.55 : 0.14);
 
-      const x2 = Math.cos(ambientPhase * 0.6) * drift;
-      const y2 = Math.sin(ambientPhase * 0.8) * (drift * 0.8);
-      const s2 = 1 + smoothMid * 0.24;
-
-      const x3 = Math.sin(ambientPhase * 0.45 + 1.8) * (drift * 0.9);
-      const y3 = Math.cos(ambientPhase * 0.55 + 0.9) * (drift * 0.65);
-      const s3 = 1 + (smoothBass * 0.14 + smoothMid * 0.14);
-
-      if (ambientOrb1) {
-        ambientOrb1.style.transform = `translate3d(${x1.toFixed(1)}px, ${y1.toFixed(1)}px, 0) scale(${s1.toFixed(3)})`;
-        ambientOrb1.style.opacity = ((isMini ? 0.34 : 0.2) + smoothBass * (isMini ? 0.2 : 0.16)).toFixed(3);
-      }
-      if (ambientOrb2) {
-        ambientOrb2.style.transform = `translate3d(${x2.toFixed(1)}px, ${y2.toFixed(1)}px, 0) scale(${s2.toFixed(3)})`;
-        ambientOrb2.style.opacity = ((isMini ? 0.28 : 0.16) + smoothMid * (isMini ? 0.2 : 0.15)).toFixed(3);
-      }
-      if (ambientOrb3) {
-        ambientOrb3.style.transform = `translate3d(${x3.toFixed(1)}px, ${y3.toFixed(1)}px, 0) scale(${s3.toFixed(3)})`;
-        ambientOrb3.style.opacity = ((isMini ? 0.18 : 0.11) + (smoothBass + smoothMid) * 0.08).toFixed(3);
+      if (playingNow) {
+        ambientTime += 0.008 + smoothMid * 0.028 + smoothBass * 0.022 + smoothTreble * 0.012;
       }
 
-      ambientRafId = requestAnimationFrame(tick);
+      drawLiquidFrame();
+
+      if (playingNow || paletteTransitioning) {
+        ambientRafId = requestAnimationFrame(tick);
+      } else {
+        ambientRafId = null;
+      }
     };
 
     ambientRafId = requestAnimationFrame(tick);

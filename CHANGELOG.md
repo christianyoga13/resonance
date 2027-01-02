@@ -7,7 +7,7 @@ Semua perubahan penting pada setiap rilis dan pra-rilis (*pre-release*) Resonanc
 ## [v0.1.1-beta.6] — 2027-01-02 (Pre-release)
 
 ### Fitur Baru
-- **Latar Belakang Adaptif Cover & Irama Audio (Main App + Mini Player):** Mengekstrak 3 warna harmonis dari cover lagu aktif secara otomatis dan menggerakkan cahaya latar secara halus mengikuti energi bass & mid/vokal real-time lewat Web Audio `AnalyserNode` — aktif di jendela utama maupun **Mini Player** (*Compact* & *Cover Art*), hemat daya saat dijeda/di-tray, dan bisa diaktifkan/dimatikan lewat **Pengaturan → Pemutaran → Latar adaptif cover lagu**.
+- **Full-Window Liquid Ambient Background (Main App + Mini Player):** Mengekstrak 5 warna harmonis dari cover lagu aktif ke dalam *liquid mesh* yang mengalir menyeluruh ke segala sisi (belakang sidebar, kanvas utama, player bar, dan **Mini Player** *Compact* & *Cover Art*), bereaksi real-time terhadap **Bass (+ beat-kick)**, **Mid**, dan **Treble** lewat Web Audio `AnalyserNode` (`fftSize = 256`), hemat daya saat dijeda/di-tray, serta dapat diaktifkan/dimatikan di **Pengaturan → Pemutaran → Latar adaptif cover lagu**.
 
 ### Perbaikan Performa Audio
 - **Streaming & Transisi Lagu Instan (Tanpa Jeda Tengah Lagu):**
