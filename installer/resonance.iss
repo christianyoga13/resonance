@@ -3,7 +3,7 @@
 ;   iscc /DAppVersion=0.1.0 /DSourceDir=dist /DOutputName=Resonance-Setup-v0.1.0 installer\resonance.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.1"
 #endif
 
 #ifndef SourceDir
@@ -11,7 +11,7 @@
 #endif
 
 #ifndef OutputName
-  #define OutputName "Resonance-Setup-v0.1.0"
+  #define OutputName "Resonance-Setup-v0.1.1"
 #endif
 
 [Setup]
