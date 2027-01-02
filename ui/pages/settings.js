@@ -265,6 +265,17 @@
 
             <div class="settings-row">
               <div class="settings-info">
+                <div class="settings-label">${escapeHtml(tr("settings.ambient_bg"))}</div>
+                <div class="settings-desc">${escapeHtml(tr("settings.ambient_bg_desc"))}</div>
+              </div>
+              <label class="settings-switch">
+                <input type="checkbox" id="set-ambient-bg" ${settings.ambientBackground !== false ? "checked" : ""} />
+                <span class="settings-slider"></span>
+              </label>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-info">
                 <div class="settings-label">${escapeHtml(tr("settings.volume"))}</div>
                 <div class="settings-desc">${escapeHtml(tr("settings.volume_desc"))}</div>
               </div>
@@ -289,6 +300,9 @@
       });
       document.getElementById("set-remember")?.addEventListener("change", (e) => {
         window.updatePlayerSettings?.({ rememberPlayback: e.target.checked });
+      });
+      document.getElementById("set-ambient-bg")?.addEventListener("change", (e) => {
+        window.updatePlayerSettings?.({ ambientBackground: e.target.checked });
       });
       const volInput = document.getElementById("set-volume");
       const volLabel = document.getElementById("set-volume-value");

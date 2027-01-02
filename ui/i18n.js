@@ -153,6 +153,8 @@
       "settings.repeat_opt_one": "Ulangi 1 Lagu",
       "settings.remember": "Ingat pemutaran terakhir",
       "settings.remember_desc": "Simpan lagu & posisi terakhir agar bisa dilanjutkan saat aplikasi dibuka ulang.",
+      "settings.ambient_bg": "Latar adaptif cover lagu",
+      "settings.ambient_bg_desc": "Warnai latar aplikasi & Mini Player mengikuti cover lagu dan bergerak sesuai irama",
       "settings.volume": "Volume",
       "settings.volume_desc": "Atur volume pemutar musik saat ini.",
 
@@ -408,6 +410,8 @@
       "settings.repeat_opt_one": "Repeat One",
       "settings.remember": "Remember last playback",
       "settings.remember_desc": "Save the last played track & position to resume on next launch.",
+      "settings.ambient_bg": "Cover-reactive background",
+      "settings.ambient_bg_desc": "Tint the app & Mini Player background from album art and animate with the beat",
       "settings.volume": "Volume",
       "settings.volume_desc": "Adjust current playback volume.",
 

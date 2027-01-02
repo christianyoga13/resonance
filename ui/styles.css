@@ -97,9 +97,73 @@ body {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ambient-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 700ms var(--ease);
+}
+
+body.has-ambient .ambient-bg {
+  opacity: 1;
+}
+
+body.ambient-off .ambient-bg {
+  display: none;
+}
+
+.ambient-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(92px);
+  will-change: transform, opacity;
+  transition: background-color 900ms var(--ease);
+  transform: translate3d(0, 0, 0);
+}
+
+.ambient-orb-1 {
+  width: 58%;
+  height: 58%;
+  min-width: 340px;
+  min-height: 340px;
+  top: -16%;
+  left: -8%;
+  background-color: var(--ambient-c1, transparent);
+  opacity: 0.24;
+}
+
+.ambient-orb-2 {
+  width: 52%;
+  height: 52%;
+  min-width: 300px;
+  min-height: 300px;
+  bottom: -18%;
+  right: -8%;
+  background-color: var(--ambient-c2, transparent);
+  opacity: 0.2;
+}
+
+.ambient-orb-3 {
+  width: 44%;
+  height: 44%;
+  min-width: 240px;
+  min-height: 240px;
+  top: 26%;
+  left: 34%;
+  background-color: var(--ambient-c3, transparent);
+  opacity: 0.14;
 }
 
 .titlebar {
+  position: relative;
+  z-index: 2;
   height: 36px;
   flex-shrink: 0;
   display: flex;
@@ -188,6 +252,8 @@ body {
 }
 
 .content {
+  position: relative;
+  z-index: 1;
   flex: 1;
   padding: 20px 32px 32px;
   overflow: auto;
@@ -1929,13 +1995,41 @@ input {
 /* Mini Player */
 html.mini,
 body.mini {
-  background: var(--surface) !important;
+  background: var(--bg-deep) !important;
 }
 
 body.mini .app-shell,
 body.mini .page,
 body.mini .main-area {
-  background: var(--surface);
+  background: var(--bg-deep);
+}
+
+body.mini .ambient-orb {
+  filter: blur(52px);
+}
+
+body.mini .ambient-orb-1 {
+  width: 78%;
+  height: 78%;
+  min-width: 140px;
+  min-height: 140px;
+  opacity: 0.38;
+}
+
+body.mini .ambient-orb-2 {
+  width: 72%;
+  height: 72%;
+  min-width: 130px;
+  min-height: 130px;
+  opacity: 0.32;
+}
+
+body.mini .ambient-orb-3 {
+  width: 58%;
+  height: 58%;
+  min-width: 110px;
+  min-height: 110px;
+  opacity: 0.22;
 }
 
 .win-btn .icon-exit,
@@ -2032,12 +2126,17 @@ body.mini .player-bar {
   padding: 30px 14px 12px;
   border-radius: 0;
   border: none;
+  background: color-mix(in srgb, var(--surface) 64%, transparent);
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "left buttons"
     "progress volume";
   row-gap: 8px;
   box-shadow: none;
+}
+
+body.mini.ambient-off .player-bar {
+  background: var(--surface);
 }
 
 body.mini .player-right {
@@ -3290,8 +3389,8 @@ body.mini.mini-cover .titlebar {
   height: 36px;
   padding: 0 10px;
   justify-content: flex-end;
-  border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
-  background: var(--surface);
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
 }
 
 body.mini.mini-cover .player-bar {
